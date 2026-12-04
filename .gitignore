@@ -127,3 +127,14 @@ TXT/porn_keywords.txt.backup
 CONFIG/.dashboard_sessions.json
 CONFIG/.active_sessions.json
 env
+
+# Group-specific AI persona (built from private chats, never commit)
+CONFIG/ai_persona.txt
+google_service_account.json
+CONFIG/google_service_account.json
+.env.local
+
+# start-home.ps1 log
+logs/
+# AI agent: sandbox runtime, job folders, local recipes
+agent/
