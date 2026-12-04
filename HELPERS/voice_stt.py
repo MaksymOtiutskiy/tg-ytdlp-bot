@@ -27,14 +27,35 @@ def _cfg(name, default=None):
     return value if value not in (None, "") else default
 
 
+_GROQ = "https://api.groq.com/openai/v1"
+
+
+def _stt_key():
+    key = _cfg("STT_API_KEY")
+    if key:
+        return key
+    # The same Groq key as the AI buddy, when the AI runs on Groq
+    if (_cfg("AI_BASE_URL") or "").rstrip("/") == _GROQ or str(_cfg("AI_API_KEY") or "").startswith("gsk_"):
+        return _cfg("AI_API_KEY")
+    return None
+
+
+def _stt_base_url():
+    return _cfg("STT_BASE_URL") or (_GROQ if str(_stt_key() or "").startswith("gsk_") else None)
+
+
+def _stt_model():
+    return _cfg("STT_MODEL") or ("whisper-large-v3-turbo" if _stt_base_url() == _GROQ else None)
+
+
 def stt_enabled() -> bool:
-    return bool(_cfg("STT_BASE_URL") and _cfg("STT_MODEL"))
+    return bool(_stt_base_url() and _stt_model())
 
 
 @functools.lru_cache(maxsize=1)
 def _client():
     from openai import OpenAI
-    return OpenAI(base_url=_cfg("STT_BASE_URL"), api_key=_cfg("STT_API_KEY", "none"), timeout=120.0, max_retries=2)
+    return OpenAI(base_url=_stt_base_url(), api_key=_stt_key() or "none", timeout=120.0, max_retries=2)
 
 
 def transcribe(path: str) -> str:
@@ -44,7 +65,7 @@ def transcribe(path: str) -> str:
         kwargs["language"] = _cfg("STT_LANGUAGE")
     try:
         with open(path, "rb") as f:
-            result = _client().audio.transcriptions.create(model=_cfg("STT_MODEL"), file=f, **kwargs)
+            result = _client().audio.transcriptions.create(model=_stt_model(), file=f, **kwargs)
     except openai.AuthenticationError:
         logger.error("[STT] Invalid STT_API_KEY")
         return ""

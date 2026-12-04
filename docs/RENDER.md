@@ -11,6 +11,15 @@ No `CONFIG/config.py` and no secret files are needed: when `CONFIG/config.py` is
 
 ## Environment variables
 
+Keep here only secrets and identity. Everything about behaviour (downloads, quality, captions, skipped
+sites, AI chattiness, memes, smoke break, language) is changed in the bot with `/menu` and kept in the
+database. The optional variables below only change the starting defaults.
+
+Minimal set for Render with the AI buddy: `API_ID`, `API_HASH`, `BOT_TOKEN`, `BOT_NAME`, `OWNER_ID`,
+`LOG_GROUP`, `ALLOWED_GROUP`, `DATABASE_URL`, `LIGHT_MODE`, `BOT_ROLE`, `INSTANCE_NAME`, `AI_PROVIDER`,
+`AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`, plus `AI_PERSONA_DOC`, `AI_PERSONA_NAME`, `GIPHY_API_KEY`,
+`IMGFLIP_API_KEY` if you use them.
+
 | Variable | Required | Meaning |
 |---|---|---|
 | `API_ID`, `API_HASH` | yes | from https://my.telegram.org |
@@ -35,6 +44,23 @@ No `CONFIG/config.py` and no secret files are needed: when `CONFIG/config.py` is
 | `KEEPALIVE`, `KEEPALIVE_URL`, `KEEPALIVE_INTERVAL` | no | keep-alive ping; URL defaults to `RENDER_EXTERNAL_URL`, interval `300` s; `KEEPALIVE=0` disables |
 | `DASHBOARD_ENABLED` | no | `1` to also run the web dashboard in light mode (uses ~100 MB more RAM) |
 | `CFG_<NAME>` | no | override any `Config` attribute with a Python literal, e.g. `CFG_MAX_PLAYLIST_COUNT=20` |
+
+## Settings menu: `/menu`
+
+In a group `/menu` shows the bot's settings with buttons; anyone can look, bot admins and group
+administrators can change:
+
+- 🔗 Downloads: on/off (off = only chat, e.g. when another bot downloads), quality 480p / 720p / 1080p / max,
+  short captions, sites not downloaded (tap one to download from it again);
+- 🤖 Chat (AI): on/off, chattiness quiet / normal / chatty, reactions, GIFs and memes on its own;
+- ☕ Smoke break: 30 min, 1 h, 3 h, until called, back to work;
+- 🌐 Language of the group.
+
+In private `/menu` (bot admins) lets you pick one of the bot's groups, and has private options:
+the AI in private and the bottom buttons.
+
+Sites can also be skipped in words: "Даунд, з інсти не качай" / "тікток знову качай". The AI understands
+it from the chat and answers; the list is in `/menu` -> Downloads.
 
 ## Missed links: `/catchup`
 
@@ -130,9 +156,9 @@ as if it was typed.
 
 | Variable | Meaning |
 |---|---|
-| `STT_BASE_URL` | e.g. `https://api.groq.com/openai/v1` |
-| `STT_API_KEY` | key for that service |
-| `STT_MODEL` | e.g. `whisper-large-v3-turbo` |
+| `STT_BASE_URL` | e.g. `https://api.groq.com/openai/v1`. Not needed when the AI runs on Groq: its key and Groq Whisper are used |
+| `STT_API_KEY` | key for that service (defaults to the Groq `AI_API_KEY`) |
+| `STT_MODEL` | default `whisper-large-v3-turbo` on Groq |
 | `STT_LANGUAGE` | optional hint, e.g. `uk` |
 | `STT_REPLY` | `1`: reply with the text; `0`: only feed it to the AI buddy |
 | `STT_MAX_SECONDS` | `600`: longer voices are skipped |

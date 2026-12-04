@@ -114,7 +114,8 @@ def send_videos(
 
         # Groups: short caption (title, description only if it says more, link) without tags and bot credit
         try:
-            if user_id < 0 and getattr(Config, "GROUP_COMPACT_CAPTION", True):
+            from HELPERS import chat_settings as _chat_settings
+            if user_id < 0 and _chat_settings.get(user_id, "compact_caption"):
                 plain_title = re.sub(r"<[^>]+>", "", title_html or "").strip()
                 desc = (blockquote_content or "").strip()
                 cap = title_html or ""

@@ -103,6 +103,15 @@ def group_auto_format(chat_id):
     """Format to use instead of the quality menu in groups, or None to keep the menu."""
     if not is_group_chat(chat_id) or not getattr(Config, "GROUP_AUTO_DOWNLOAD", True):
         return None
+    try:
+        from HELPERS import chat_settings
+        quality = chat_settings.get(chat_id, "quality")
+    except Exception:
+        quality = None
+    if quality == "best":
+        return "bv*+ba/best"
+    if quality in ("480", "1080"):
+        return f"bv*[height<={quality}]+ba/bv*[height<={quality}]/b[height<={quality}]/bv+ba/best"
     return getattr(Config, "GROUP_DEFAULT_FORMAT", None) or DEFAULT_GROUP_FORMAT
 
 
@@ -357,30 +366,16 @@ def pause_command(app, message):
 # downloader bot serves the group). /links off | /links on, admins only, kept in the database.
 # ---------------------------------------------------------------------------
 
-_links_off = {}  # chat_id -> bool
-
-
 def links_enabled(chat_id) -> bool:
     if not is_group_chat(chat_id):
         return True
-    if chat_id not in _links_off:
-        try:
-            from HELPERS import state_store
-            _links_off[chat_id] = bool(state_store.kv_get(f"links_off:{chat_id}", False))
-        except Exception:
-            _links_off[chat_id] = False
-    return not _links_off[chat_id]
+    from HELPERS import chat_settings
+    return bool(chat_settings.get(chat_id, "links"))
 
 
 def set_links(chat_id, on: bool):
-    _links_off[chat_id] = not on
-    try:
-        from HELPERS import state_store
-        if state_store.enabled():
-            threading.Thread(target=state_store.kv_set, args=(f"links_off:{chat_id}", not on), daemon=True).start()
-    except Exception as e:
-        logger.debug(f"[LINKS] save failed: {e}")
-    logger.info(f"[LINKS] chat {chat_id} link downloads {'on' if on else 'off'}")
+    from HELPERS import chat_settings
+    chat_settings.set(chat_id, "links", bool(on))
 
 
 def links_command(app, message):

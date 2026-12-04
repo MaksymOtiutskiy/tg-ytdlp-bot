@@ -228,6 +228,12 @@ if _allowed_groups:
     app.on_message(filters.group & filters.command("catchup"))(_wrap_group(lambda a, m: catchup_command(a, m) if _is_allowed_group(m) else None))
     # /pause [30|2h|1d] and /resume: stop / restart downloading links in the group ("smoke break")
     from HELPERS.group_helpers import pause_command
+    # /menu: the bot's own settings with buttons
+    from COMMANDS.menu_cmd import menu_command, menu_callback
+    # handler group -1: before the catch-all private text handler (url_distractor)
+    app.on_message(filters.group & filters.command("menu"), group=-1)(_wrap_group(lambda a, m: menu_command(a, m) if _is_allowed_group(m) else None))
+    app.on_message(filters.private & filters.command("menu"), group=-1)(menu_command)
+    app.on_callback_query(filters.regex(r"^dm\|"), group=-1)(menu_callback)
     # /links on|off: download links in the group or only chat
     from HELPERS.group_helpers import links_command
     app.on_message(filters.group & filters.command("links"))(_wrap_group(lambda a, m: links_command(a, m) if _is_allowed_group(m) else None))

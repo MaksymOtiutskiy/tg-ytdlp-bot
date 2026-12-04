@@ -1063,6 +1063,11 @@ def url_distractor(app, message):
             _group_url = extract_url_range_tags(final_text)[0]
             if _group_url and should_ignore_in_group(user_id, _group_url):
                 return
+            # Sites the chat asked not to download from ("не качай з інсти")
+            from HELPERS import chat_settings as _chat_settings
+            if _group_url and user_id < 0 and _chat_settings.site_skipped(user_id, _group_url):
+                logger.info(f"[SITES] {user_id}: {_group_url} is on the skip list")
+                return
         except Exception as _group_e:
             logger.warning(f"[GROUP] Supported-link check failed: {_group_e}")
         if not is_user_blocked(message):

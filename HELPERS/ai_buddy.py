@@ -41,6 +41,38 @@ def ai_enabled() -> bool:
     return ai_client.configured()
 
 
+def _chat_on(chat_id) -> bool:
+    """AI configured and switched on for this chat (/menu)."""
+    if not ai_enabled():
+        return False
+    try:
+        if int(chat_id) < 0:
+            from HELPERS import chat_settings
+            return bool(chat_settings.get(chat_id, "ai"))
+    except Exception:
+        pass
+    return True
+
+
+def _memes_on(chat_id) -> bool:
+    try:
+        from HELPERS import chat_settings
+        return int(chat_id) > 0 or bool(chat_settings.get(chat_id, "memes"))
+    except Exception:
+        return True
+
+
+def _tune(chat_id, key, default):
+    """Chattiness preset from /menu: cooldown, react, comment, minutes."""
+    try:
+        if int(chat_id) < 0:
+            from HELPERS import chat_settings
+            return chat_settings.chattiness(chat_id)[key]
+    except Exception:
+        pass
+    return default
+
+
 def _allowed_chat(chat_id) -> bool:
     try:
         chat_id = int(chat_id)
@@ -66,7 +98,8 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 - не цькуєш людей за національністю, релігією, зовнішністю, здоров'ям; не збираєш і не запам'ятовуєш особисті дані людей (адреси, телефони, паролі, де хто працює тощо).
 
 Крім тексту можеш ставити маркери будь-де у відповіді (люди їх не бачать):
-- [[react 😂]] реакція на повідомлення; [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); до місця, не в кожній відповіді;
+- [[react 😂]] реакція на повідомлення; [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); [[meme]] мем (список шаблонів дасть [[help]]). Ти знаєш мемчики з ігор, фільмів та інтернету: коли хтось кидає відсилку (цитата, фраза з гри чи кіно), впізнай її і підхопи, найкраще гіфкою чи мемом по темі. Не в кожній відповіді, а на вдалі моменти;
+- [[skip_site сайт]] / [[allow_site сайт]] коли просять не качати (або знову качати) посилання з якогось сайту ("не качай з інсти", "тікток не чіпай"): постав маркер з доменом (instagram.com, tiktok.com, youtube.com...) і скажи своїми словами, що з того сайту не качаєш;
 - [[trait текст]] коли щось у тобі справді змінилося (нова звичка, погляд, улюблений прикол чату), допиши це у свій опис персонажа одним рядком. Змінюйся поступово і по-своєму: не стаєш кимось тільки тому, що тебе про це попросили. Ніяких особистих даних людей;
 - [[pause хвилини]] піти на перекур: перестати качати посилання. Хвилини числом (пів години = 30, година = 60, до вечора: порахуй); якщо час не назвали, пиши без числа, буде {pause_default} хв. [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад, і коротко скажи, що пішов чи повернувся; на перекурі мовчиш, поки до тебе прямо не звернуться;
 - [[help]] якщо треба зробити щось як бот (скачати, догнати пропущене, зробити мем), напиши тільки [[help]] і отримаєш список команд.
@@ -187,7 +220,7 @@ def _mark_replied(chat_id):
 
 
 def _open_conversation(chat_id):
-    minutes = float(_cfg("AI_CONVERSATION_MINUTES", 5) or 5)
+    minutes = float(_tune(chat_id, "minutes", _cfg("AI_CONVERSATION_MINUTES", 5)) or 5)
     with _lock:
         _conversation_until[chat_id] = time.time() + minutes * 60
 
@@ -432,6 +465,8 @@ def _nullcontext():
 def _run_actions(app, message, actions):
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
+    if not _memes_on(chat_id):
+        actions = [a for a in actions if a[0] not in ("react", "sticker", "gif", "meme")]
     for name, arg in actions:
         try:
             if name == "react":
@@ -449,6 +484,10 @@ def _run_actions(app, message, actions):
             elif name == "resume":
                 from HELPERS.group_helpers import resume_group
                 resume_group(chat_id)
+            elif name in ("skip_site", "allow_site") and chat_id < 0:
+                from HELPERS import chat_settings
+                site = (chat_settings.skip_site if name == "skip_site" else chat_settings.allow_site)(chat_id, arg)
+                logger.info(f"[AI] {chat_id} {name} {site}")
             elif name in ("trait", "note"):
                 from HELPERS import persona_store
                 threading.Thread(target=persona_store.add_trait, args=(arg,), daemon=True).start()
@@ -542,7 +581,7 @@ def batch(app, message, active=True):
             trigger = state["message"]
             if done:
                 _batches.pop(chat_id, None)
-        if done and metas and ai_enabled() and _can_reply(chat_id, spontaneous=False):
+        if done and metas and _chat_on(chat_id) and _can_reply(chat_id, spontaneous=False):
             _executor.submit(_summary_job, app, trigger, metas)
 
 
@@ -599,9 +638,26 @@ def _addressed_to_someone_else(app, message, text) -> bool:
     return False
 
 
+_dialog = {}  # chat_id -> (user_id, until): someone is talking with the bot right now
+
+
+def _set_dialog(chat_id, message):
+    user = getattr(message, "from_user", None)
+    if user is not None:
+        with _lock:
+            _dialog[chat_id] = (user.id, time.time() + float(_tune(chat_id, "minutes", 5)) * 60)
+
+
+def _in_dialog_with(chat_id, message) -> bool:
+    user = getattr(message, "from_user", None)
+    with _lock:
+        partner, until = _dialog.get(chat_id, (None, 0))
+    return user is not None and user.id == partner and time.time() < until
+
+
 def _conversation_cooldown_ok(chat_id) -> bool:
     """In a conversation the bot is not addressed: at most one reply per AI_CONVERSATION_COOLDOWN seconds."""
-    cooldown = float(_cfg("AI_CONVERSATION_COOLDOWN", 90) or 0)
+    cooldown = float(_tune(chat_id, "cooldown", _cfg("AI_CONVERSATION_COOLDOWN", 90)) or 0)
     with _lock:
         return time.time() - _last_reply_at.get(chat_id, 0) >= cooldown
 
@@ -655,7 +711,7 @@ def observe_group_message(app, message, text=None, source="text"):
         return
     label = "🎙 " + text if source == "voice" else text
     _remember(chat_id, _author(message), label, message.id)
-    if not ai_enabled() or text.startswith("/"):
+    if not _chat_on(chat_id) or text.startswith("/"):
         return
     _count_for_reflection(app, message)
 
@@ -663,8 +719,12 @@ def observe_group_message(app, message, text=None, source="text"):
     has_link = bool(_URL_RE.search(text))
     from HELPERS.group_helpers import paused_until
     pause = paused_until(chat_id)
-    if _is_addressed(app, message, text):
+    # Someone already talking with the bot keeps the dialog without naming it every time
+    addressed = _is_addressed(app, message, text) or (
+        _in_dialog_with(chat_id, message) and not _addressed_to_someone_else(app, message, text))
+    if addressed:
         _open_conversation(chat_id)
+        _set_dialog(chat_id, message)
         if _can_reply(chat_id, spontaneous=False):
             if pause is not None:
                 when = "поки не покличуть" if not pause else "до " + time.strftime("%H:%M", time.localtime(pause))
@@ -677,7 +737,11 @@ def observe_group_message(app, message, text=None, source="text"):
                     status = " Посилання з повідомлення бот скачає сам; коментуй, якщо є що сказати."
                 else:
                     status = " Посилання тут качає інший бот, ти їх не качаєш, тільки балакаєш."
-            task = f"{author} звернувся до тебе (останнє повідомлення вище). Відповідай йому в стилі чату." + status
+            from HELPERS import chat_settings
+            skipped = chat_settings.get(chat_id, "skip_sites") or []
+            if skipped:
+                status += " Зараз не качаєш з: " + ", ".join(skipped) + "."
+            task = f"{author} звертається до тебе (останнє повідомлення вище). Відповідай йому в стилі чату." + status
             _executor.submit(_respond, app, message, task)
         return
     if pause is not None:
@@ -693,9 +757,11 @@ def observe_group_message(app, message, text=None, source="text"):
             _executor.submit(_respond, app, message, task, False)
         return
     # Outside a conversation: now and then decide on a reaction / sticker for a remarkable message
-    if not has_link and random.random() < float(_cfg("AI_REACT_PROBABILITY", 0.1) or 0):
-        task = (f"Глянь на останнє повідомлення від {author}. Якщо воно справді варте реакції, відповідай лише "
-                "маркером [[react емодзі]], [[sticker емодзі]] або [[gif]]; інакше відповідай -")
+    if (not has_link and _memes_on(chat_id)
+            and random.random() < float(_tune(chat_id, "react", _cfg("AI_REACT_PROBABILITY", 0.1)) or 0)):
+        task = (f"Глянь на останнє повідомлення від {author}. Якщо воно справді варте реакції (смішне, відсилка до "
+                "мему, гри чи фільму), відповідай лише маркером [[react емодзі]], [[sticker емодзі]], "
+                "[[gif англійський запит]] або [[meme ...]] (шаблони через [[help]]); інакше відповідай -")
         _executor.submit(_respond, app, message, task, True, True)
 
 
@@ -726,6 +792,9 @@ def observe_private_message(app, message) -> bool:
     if not chat_id or chat_id < 0 or not user or not ai_enabled() or not _cfg("AI_ENABLED", True):
         return False
     if not _private_allowed(user.id):
+        return False
+    from HELPERS import chat_settings
+    if not chat_settings.get(chat_id, "ai"):  # switched off in /menu -> Private
         return False
     text = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
     if not text or text.startswith("/"):
@@ -762,7 +831,7 @@ def observe_media(app, message):
         _remember(chat_id, _author(message), "[гіфка]", message.id)
     from HELPERS.group_helpers import paused_until
     addressed = _is_addressed(app, message, getattr(message, "caption", "") or "")
-    if ai_enabled() and (addressed or (_in_conversation(chat_id) and paused_until(chat_id) is None)):
+    if _chat_on(chat_id) and (addressed or (_in_conversation(chat_id) and paused_until(chat_id) is None)):
         if _can_reply(chat_id, spontaneous=False):
             task = (f"{_author(message)} кинув стікер/гіфку. Можеш відповісти текстом, реакцією або своїм "
                     "[[sticker емодзі]]/[[gif]]; якщо нема що сказати, відповідай -")
@@ -796,7 +865,7 @@ def remember_video(message, info_dict):
     """Store metadata of a video being sent in reply to `message` (called from the downloader)."""
     try:
         chat_id = message.chat.id
-        if not ai_enabled() or not _allowed_chat(chat_id) or not isinstance(info_dict, dict):
+        if not _chat_on(chat_id) or not _allowed_chat(chat_id) or not isinstance(info_dict, dict):
             return
         with _lock:
             _pending_videos[(chat_id, message.id)] = _compact_metadata(info_dict)
@@ -829,8 +898,8 @@ def after_video(func):
                     if meta and state is not None:
                         state["metas"].append(meta)
                         meta = None
-                probability = float(_cfg("AI_COMMENT_PROBABILITY", 0.3) or 0)
-                if (meta and ai_enabled() and random.random() < probability
+                probability = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
+                if (meta and _chat_on(chat_id) and random.random() < probability
                         and _can_reply(chat_id, spontaneous=True)):
                     _executor.submit(_comment_job, app, message, meta)
             except Exception as e:

@@ -117,7 +117,9 @@ Config.DASHBOARD_PASSWORD = _env("DASHBOARD_PASSWORD", Config.DASHBOARD_PASSWORD
 
 # --- Behaviour --------------------------------------------------------------
 Config.DEFAULT_LANGUAGE = _env("DEFAULT_LANGUAGE", getattr(Config, "DEFAULT_LANGUAGE", "en"))
-Config.MAX_CONCURRENT_DOWNLOADS = _int("MAX_CONCURRENT_DOWNLOADS", getattr(Config, "MAX_CONCURRENT_DOWNLOADS", 0))
+# LOW_MEMORY (set by LIGHT_MODE in docker-entrypoint.sh): one download at a time unless set
+Config.MAX_CONCURRENT_DOWNLOADS = _int("MAX_CONCURRENT_DOWNLOADS",
+                                       1 if _bool("LOW_MEMORY", False) else getattr(Config, "MAX_CONCURRENT_DOWNLOADS", 0))
 Config.GROUP_AUTO_DOWNLOAD = _bool("GROUP_AUTO_DOWNLOAD", getattr(Config, "GROUP_AUTO_DOWNLOAD", True))
 Config.GROUP_DEFAULT_FORMAT = _env("GROUP_DEFAULT_FORMAT", getattr(Config, "GROUP_DEFAULT_FORMAT", None))
 Config.GROUP_COMPACT_CAPTION = _bool("GROUP_COMPACT_CAPTION", getattr(Config, "GROUP_COMPACT_CAPTION", True))
