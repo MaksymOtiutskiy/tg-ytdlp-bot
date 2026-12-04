@@ -271,6 +271,8 @@ class Config(object):
     AI_COMMENT_COOLDOWN = 120         # seconds between unprompted video comments in a chat
     AI_REACT_PROBABILITY = 0.1        # chance to consider a reaction/sticker on an ordinary message
     AI_CONVERSATION_MINUTES = 5       # after a mention, keep listening to the chat this long
+    AI_PRIVATE_USERS = None           # who may chat with the persona in private: None = admins (ADMIN),
+                                      # "123,456" = these ids, "all" = everyone, "off" = nobody
     AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit
     AI_HISTORY_SIZE = 40              # recent chat messages given as context/style
     AI_TOOL_STEPS = 2                 # model calls per answer when it asks for the command list

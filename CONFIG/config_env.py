@@ -129,7 +129,7 @@ Config.CATCHUP_MAX = _int("CATCHUP_MAX", getattr(Config, "CATCHUP_MAX", 200))
 
 # --- AI buddy (off until AI_PROVIDER, AI_API_KEY and AI_MODEL are set) -----------
 for _name in ("AI_PROVIDER", "AI_API_KEY", "AI_BASE_URL", "AI_MODEL", "AI_EXTRA_BODY", "AI_EFFORT",
-              "AI_PERSONA_NAME", "AI_PERSONA_FILE", "AI_EXTRA_PROMPT", "AI_NOTES_DIR",
+              "AI_PERSONA_NAME", "AI_PERSONA_FILE", "AI_EXTRA_PROMPT", "AI_NOTES_DIR", "AI_PRIVATE_USERS",
               "STT_BASE_URL", "STT_API_KEY", "STT_MODEL", "STT_LANGUAGE"):
     setattr(Config, _name, _env(_name, getattr(Config, _name, None)))
 for _name, _default in (("AI_MAX_TOKENS", 2000), ("AI_COMMENT_COOLDOWN", 120), ("AI_MAX_REPLIES_PER_HOUR", 0),

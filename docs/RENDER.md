@@ -81,6 +81,7 @@ there is no default provider. In allowed groups it:
 | `AI_COMMENT_PROBABILITY` / `AI_COMMENT_COOLDOWN` | `0.3` / `120` s for unprompted video comments |
 | `AI_REACT_PROBABILITY` | `0.1`: chance to consider a reaction or sticker on an ordinary message |
 | `AI_CONVERSATION_MINUTES` | `5` |
+| `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |
 | `AI_PERSONA_NAME` | the name it calls itself and answers to |

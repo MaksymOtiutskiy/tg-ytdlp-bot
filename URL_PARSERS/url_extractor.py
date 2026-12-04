@@ -1192,6 +1192,8 @@ def url_distractor(app, message):
             if not is_user_blocked(message):
                 if message.reply_to_message and message.reply_to_message.video:
                     caption_editor(app, message)
+                else:
+                    _private_ai(app, message)
         return
 
     # Final check for args import (in case it wasn't caught earlier)
@@ -1226,6 +1228,17 @@ def url_distractor(app, message):
     logger.info(LoggerMsg.URL_EXTRACTOR_NO_MATCHING_COMMAND_LOG_MSG.format(user_id=user_id))
     from COMMANDS.subtitles_cmd import clear_subs_check_cache
     clear_subs_check_cache()
+    _private_ai(app, message)
+
+
+def _private_ai(app, message):
+    """Private chat: text nothing else handled goes to the AI persona (AI_PRIVATE_USERS, admins by default)."""
+    try:
+        if getattr(getattr(message, "chat", None), "id", 0) > 0:
+            from HELPERS.ai_buddy import observe_private_message
+            observe_private_message(app, message)
+    except Exception as e:
+        logger.warning(f"[AI] private chat failed: {e}")
 
 @app.on_callback_query(filters.regex("^keyboard\\|"))
 def keyboard_callback_handler_wrapper(app, callback_query):

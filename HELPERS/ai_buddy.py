@@ -584,6 +584,45 @@ def observe_group_message(app, message, text=None, source="text"):
         _executor.submit(_respond, app, message, task, True, True)
 
 
+def _private_allowed(user_id) -> bool:
+    """AI_PRIVATE_USERS: None = admins, "all", "off", or a list of ids."""
+    setting = getattr(Config, "AI_PRIVATE_USERS", None)
+    if setting in (None, ""):
+        allowed = _cfg("ADMIN", []) or []
+    else:
+        value = str(setting).strip().lower()
+        if value in ("off", "none", "0", "no", "false"):
+            return False
+        if value in ("all", "*", "everyone"):
+            return True
+        allowed = [x for x in re.split(r"[,;\s]+", value) if x]
+    return str(user_id) in {str(x) for x in (allowed if isinstance(allowed, (list, tuple, set)) else [allowed])}
+
+
+def observe_private_message(app, message) -> bool:
+    """
+    Private chat with the persona (by default only the owner/admins). Called by the private text
+    handler for messages nothing else handled (no link, command or settings input).
+    Returns True when the persona took the message.
+    """
+    chat = getattr(message, "chat", None)
+    chat_id = getattr(chat, "id", None)
+    user = getattr(message, "from_user", None)
+    if not chat_id or chat_id < 0 or not user or not ai_enabled() or not _cfg("AI_ENABLED", True):
+        return False
+    if not _private_allowed(user.id):
+        return False
+    text = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+    if not text or text.startswith("/"):
+        return False
+    author = _author(message)
+    _remember(chat_id, author, text, message.id)
+    task = (f"{author} пише тобі в особисті (не в груповому чаті). Відповідай йому у своєму стилі, "
+            "коротко і по-людськи, як другу в особистих.")
+    _executor.submit(_respond, app, message, task, False)
+    return True
+
+
 def observe_media(app, message):
     """Stickers and GIFs people send: remembered as context and as material the bot can reuse."""
     chat_id = getattr(message.chat, "id", None)
