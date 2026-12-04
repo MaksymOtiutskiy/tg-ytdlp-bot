@@ -1627,7 +1627,7 @@ class Messages(object):
     ARGS_ERROR_SENDING_TIMEOUT_MSG = "Ошибка отправки сообщения о таймауте: {error}"
     
     # Language selection messages
-    LANG_SELECTION_MSG = "🌍 <b>Выберите язык</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी"
+    LANG_SELECTION_MSG = "🌍 <b>Выберите язык</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇺🇦 Українська"
     LANG_CHANGED_MSG = "✅ Язык изменен на {lang_name}"
     LANG_ERROR_MSG = "❌ Ошибка изменения языка"
     LANG_CLOSED_MSG = "Выбор языка закрыт"
@@ -2210,3 +2210,14 @@ class Messages(object):
     )
 
     #######################################################
+    DOWNLOAD_QUEUED_MSG = "⏳ Сейчас идёт другая загрузка. Ваша ссылка в очереди и начнётся автоматически."
+    CATCHUP_SCANNING_MSG = "🔎 Проверяю последние {count} сообщений на пропущенные ссылки..."
+    CATCHUP_NOTHING_MSG = "✅ Пропущенных ссылок не найдено."
+    CATCHUP_PROGRESS_MSG = "🔄 Пропущенные ссылки: {done}/{total}"
+    CATCHUP_DONE_MSG = "✅ Пропущенных ссылок обработано: {total}"
+    CATCHUP_ERROR_MSG = "❌ Не удалось догнать пропущенное: {error}"
+    CATCHUP_ADMIN_ONLY_MSG = "⛔ /catchup работает в группах и только для админов бота."
+    CATCHUP_ALREADY_RUNNING_MSG = "⏳ Проверка пропущенного уже идёт в этом чате."
+    GROUP_PAUSED_MSG = "⏸ Перекур: ссылки не качаю до /resume."
+    GROUP_PAUSED_FOR_MSG = "⏸ Перекур: ссылки не качаю до {time}. /resume, чтобы вернуть раньше."
+    GROUP_RESUMED_MSG = "▶️ Снова в деле: ссылки качаются."

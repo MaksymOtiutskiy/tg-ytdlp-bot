@@ -1627,7 +1627,7 @@ Use:
     ARGS_ERROR_SENDING_TIMEOUT_MSG = "Error sending timeout message: {error}"
     
     # Language selection messages
-    LANG_SELECTION_MSG = "🌍 <b>Choose language</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇨🇳 中文\n🇯🇵 日本語"
+    LANG_SELECTION_MSG = "🌍 <b>Choose language</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇨🇳 中文\n🇯🇵 日本語\n🇺🇦 Українська"
     LANG_CHANGED_MSG = "✅ Language changed to {lang_name}"
     LANG_ERROR_MSG = "❌ Error changing language"
     LANG_CLOSED_MSG = "Language selection closed"
@@ -2209,3 +2209,14 @@ Use:
     )
 
     #######################################################
+    DOWNLOAD_QUEUED_MSG = "⏳ Another download is in progress. Your link is queued and will start automatically."
+    CATCHUP_SCANNING_MSG = "🔎 Checking the last {count} messages for missed links..."
+    CATCHUP_NOTHING_MSG = "✅ No missed links found."
+    CATCHUP_PROGRESS_MSG = "🔄 Missed links: {done}/{total}"
+    CATCHUP_DONE_MSG = "✅ Missed links processed: {total}"
+    CATCHUP_ERROR_MSG = "❌ Catch-up failed: {error}"
+    CATCHUP_ADMIN_ONLY_MSG = "⛔ /catchup works in groups and only for bot admins."
+    CATCHUP_ALREADY_RUNNING_MSG = "⏳ Catch-up is already running in this chat."
+    GROUP_PAUSED_MSG = "⏸ Smoke break: links are not downloaded until /resume."
+    GROUP_PAUSED_FOR_MSG = "⏸ Smoke break: links are not downloaded until {time}. /resume to come back earlier."
+    GROUP_RESUMED_MSG = "▶️ Back to work: links are downloaded again."

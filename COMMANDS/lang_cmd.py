@@ -141,14 +141,11 @@ def lang_command(app, message):
     # Check if language argument is provided
     if len(parts) >= 2:
         lang_arg = parts[1].lower()
-        
+        if lang_arg == 'ua':
+            lang_arg = 'uk'
+
         # Supported language codes
-        supported_langs = {
-            'en': 'English',
-            'ru': 'Russian',
-            'ar': 'العربية',
-            'in': 'हिन्दी'
-        }
+        supported_langs = language_router.get_available_languages()
         
         if lang_arg in supported_langs:
             # Quick language switch

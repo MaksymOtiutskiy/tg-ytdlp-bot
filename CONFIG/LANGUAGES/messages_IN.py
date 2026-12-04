@@ -1605,7 +1605,7 @@ class Messages(object):
     ARGS_ERROR_SENDING_TIMEOUT_MSG = "टाइमआउट संदेश भेजने में त्रुटि: {error}"
     
     # Language selection messages
-    LANG_SELECTION_MSG = "🌍 <b>भाषा चुनें</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी"
+    LANG_SELECTION_MSG = "🌍 <b>भाषा चुनें</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇺🇦 Українська"
     LANG_CHANGED_MSG = "✅ भाषा {lang_name} में बदली गई"
     LANG_ERROR_MSG = "❌ भाषा बदलने में त्रुटि"
     LANG_CLOSED_MSG = "भाषा चयन बंद"
