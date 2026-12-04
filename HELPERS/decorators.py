@@ -7,6 +7,7 @@ import os
 
 from HELPERS.app_instance import get_app
 from HELPERS.logger import logger
+from CONFIG.config import Config
 from HELPERS.safe_messeger import safe_send_message
 from CONFIG.messages import Messages, safe_get_messages
 
@@ -86,6 +87,45 @@ def send_reply_keyboard_always(user_id, mode="2x3"):
     except Exception as e:
         logger.warning(f"Failed to send persistent reply keyboard: {e}")
 
+# A reply keyboard stays in the user's Telegram once sent, so it is sent once per mode instead of
+# after every message (each resend was a new blank message, as Telegram cannot add it by editing).
+_KEYBOARD_SENT_FILE = "keyboard_sent.txt"
+
+
+def _keyboard_needs_sending(user_dir, keyboard_file, mode):
+    marker = os.path.join(user_dir, _KEYBOARD_SENT_FILE)
+    try:
+        with open(marker, "r") as f:
+            if f.read().strip() != mode:
+                return True
+        # /keyboard changed the setting (or turned it off and on) after the last send;
+        # 2 s of slack, as a restore from the database writes both files at about the same time
+        if os.path.exists(keyboard_file) and os.path.getmtime(keyboard_file) > os.path.getmtime(marker) + 2:
+            return True
+        return False
+    except OSError:
+        return True
+
+
+def _keyboard_was_shown(user_dir):
+    """True when the last keyboard sent to this user was a visible one (or it is unknown: older versions)."""
+    marker = os.path.join(user_dir, _KEYBOARD_SENT_FILE)
+    try:
+        with open(marker, "r") as f:
+            return f.read().strip() != "OFF"
+    except OSError:
+        return True
+
+
+def _mark_keyboard_sent(user_dir, mode):
+    try:
+        os.makedirs(user_dir, exist_ok=True)
+        with open(os.path.join(user_dir, _KEYBOARD_SENT_FILE), "w") as f:
+            f.write(mode)
+    except OSError as e:
+        logger.warning(f"Failed to save keyboard state: {e}")
+
+
 # Remove conflicting on_message from decorators.py
 # It should live only in handler_registry.py
 
@@ -102,14 +142,25 @@ def reply_with_keyboard(func):
         elif len(args) > 1 and hasattr(args[1], 'chat'):
             user_id = getattr(args[1].chat, 'id', None)
         
+        # Never post the reply-keyboard service message in groups: it spams the chat
+        try:
+            if user_id and int(user_id) < 0:
+                user_id = None
+        except (TypeError, ValueError):
+            pass
+
         if user_id:
             # Check if keyboard is enabled for this user
             user_dir = f'./users/{user_id}'
             keyboard_file = f'{user_dir}/keyboard.txt'
             
-            keyboard_enabled = True
-            keyboard_mode = "2x3"  # Default mode
-            
+            # Default for users who never ran /keyboard: REPLY_KEYBOARD_DEFAULT (OFF unless set)
+            default_mode = str(getattr(Config, "REPLY_KEYBOARD_DEFAULT", "OFF") or "OFF").strip().upper()
+            default_mode = default_mode if default_mode in ("1X3", "2X3", "FULL") else "OFF"
+            default_mode = default_mode.replace("X", "x")
+            keyboard_enabled = default_mode != "OFF"
+            keyboard_mode = default_mode if keyboard_enabled else "2x3"
+
             if os.path.exists(keyboard_file):
                 try:
                     with open(keyboard_file, 'r') as f:
@@ -131,9 +182,19 @@ def reply_with_keyboard(func):
                 elif len(args) > 1 and hasattr(args[1], 'text'):
                     is_keyboard_command = args[1].text == "/keyboard"
                 
-                if not is_keyboard_command:
+                if not is_keyboard_command and _keyboard_needs_sending(user_dir, keyboard_file, keyboard_mode):
                     send_reply_keyboard_always(user_id, keyboard_mode)
-        
+                    _mark_keyboard_sent(user_dir, keyboard_mode)
+            elif _keyboard_was_shown(user_dir) and not str(getattr(kwargs.get('message') or (args[1] if len(args) > 1 else None),
+                                                                    'text', '') or '').startswith('/keyboard'):
+                # Buttons are off now but the user still has them from before: hide them once
+                try:
+                    from pyrogram.types import ReplyKeyboardRemove
+                    safe_send_message(user_id, "⌨️", reply_markup=ReplyKeyboardRemove())
+                except Exception as e:
+                    logger.warning(f"Failed to hide reply keyboard: {e}")
+                _mark_keyboard_sent(user_dir, "OFF")
+
         return result
 
     return wrapper 

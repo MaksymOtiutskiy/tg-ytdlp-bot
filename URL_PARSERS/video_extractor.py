@@ -4,6 +4,7 @@ from HELPERS.limitter import check_user, check_playlist_range_limits
 from HELPERS.download_status import get_active_download
 from HELPERS.logger import send_to_logger, send_to_all, send_error_to_user, logger
 from HELPERS.filesystem_hlp import create_directory
+from HELPERS.group_helpers import group_auto_format
 from URL_PARSERS.tags import extract_url_range_tags, save_user_tags, get_auto_tags
 from URL_PARSERS.tiktok import is_tiktok_url
 from DOWN_AND_UP.always_ask_menu import ask_quality_menu
@@ -44,6 +45,15 @@ def video_url_extractor(app, message):
             should_ask = False
             saved_format = fmt
 
+    # Groups: send the video right away instead of a preview with quality buttons
+    # (an explicit /format choice for the group still wins; "Always ask" keeps the menu)
+    if should_ask and not os.path.exists(format_file):
+        auto_format = group_auto_format(user_id)
+        if auto_format:
+            should_ask = False
+            saved_format = auto_format
+            logger.info(f"[GROUP] Auto download in chat {user_id} with format {auto_format}")
+
     if should_ask:
         full_string = message.text
         logger.info(f"🔍 [DEBUG] video_extractor: full_string='{full_string}'")
@@ -72,7 +82,10 @@ def video_url_extractor(app, message):
         for key in keys_to_remove:
             del playlist_errors[key]
             
-    if get_active_download(user_id):
+    # With the download queue on (MAX_CONCURRENT_DOWNLOADS > 0), a second link waits
+    # its turn instead of being refused, which matters in busy groups
+    _queue_enabled = int(getattr(Config, "MAX_CONCURRENT_DOWNLOADS", 0) or 0) > 0
+    if get_active_download(user_id) and not _queue_enabled:
         app.send_message(user_id, safe_get_messages(user_id).VIDEO_EXTRACTOR_WAIT_DOWNLOAD_MSG, reply_parameters=ReplyParameters(message_id=message.id))
         return
         

@@ -1046,6 +1046,30 @@ def url_distractor(app, message):
     # Use updated message.text if it was changed
     final_text = message.text if hasattr(message, 'text') and message.text else text
     if ("https://" in final_text) or ("http://" in final_text):
+        # Groups: stay silent on links nothing can download (speedtest, news sites, ...)
+        try:
+            from HELPERS.group_helpers import should_ignore_in_group, is_group_paused, links_enabled
+            # /links off: another bot downloads here, this one only chats
+            if not links_enabled(user_id):
+                return
+            # Group on a "smoke break" (/pause or asked in chat): links are not downloaded
+            if is_group_paused(user_id):
+                logger.info(f"[PAUSE] chat {user_id} is paused, link ignored")
+                try:  # show that the link was seen: the bot is on a break, not broken
+                    app.send_reaction(user_id, message_id=message.id, emoji="😴")
+                except Exception:
+                    pass
+                return
+            _group_url = extract_url_range_tags(final_text)[0]
+            if _group_url and should_ignore_in_group(user_id, _group_url):
+                return
+            # Sites the chat asked not to download from ("не качай з інсти")
+            from HELPERS import chat_settings as _chat_settings
+            if _group_url and user_id < 0 and _chat_settings.site_skipped(user_id, _group_url):
+                logger.info(f"[SITES] {user_id}: {_group_url} is on the skip list")
+                return
+        except Exception as _group_e:
+            logger.warning(f"[GROUP] Supported-link check failed: {_group_e}")
         if not is_user_blocked(message):
             # Check rate limit before processing URL
             from HELPERS.rate_limiter import check_rate_limit
@@ -1180,6 +1204,8 @@ def url_distractor(app, message):
             if not is_user_blocked(message):
                 if message.reply_to_message and message.reply_to_message.video:
                     caption_editor(app, message)
+                else:
+                    _private_ai(app, message)
         return
 
     # Final check for args import (in case it wasn't caught earlier)
@@ -1214,6 +1240,17 @@ def url_distractor(app, message):
     logger.info(LoggerMsg.URL_EXTRACTOR_NO_MATCHING_COMMAND_LOG_MSG.format(user_id=user_id))
     from COMMANDS.subtitles_cmd import clear_subs_check_cache
     clear_subs_check_cache()
+    _private_ai(app, message)
+
+
+def _private_ai(app, message):
+    """Private chat: text nothing else handled goes to the AI persona (AI_PRIVATE_USERS, admins by default)."""
+    try:
+        if getattr(getattr(message, "chat", None), "id", 0) > 0:
+            from HELPERS.ai_buddy import observe_private_message
+            observe_private_message(app, message)
+    except Exception as e:
+        logger.warning(f"[AI] private chat failed: {e}")
 
 @app.on_callback_query(filters.regex("^keyboard\\|"))
 def keyboard_callback_handler_wrapper(app, callback_query):
@@ -1314,6 +1351,13 @@ def lang_callback(app, callback_query):
     try:
         data = callback_query.data
         user_id = callback_query.from_user.id
+        # In groups the language belongs to the whole chat (messages are looked up by chat id)
+        try:
+            chat_id = callback_query.message.chat.id
+            if chat_id and int(chat_id) < 0:
+                user_id = chat_id
+        except Exception:
+            pass
         logger.info(f"Language callback triggered: {data} for user {user_id}")
         
         if data.startswith('lang_select_'):

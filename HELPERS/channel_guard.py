@@ -135,6 +135,11 @@ class ChannelGuard:
         if not self._channel_id:
             logger.warning("[ChannelGuard] SUBSCRIBE_CHANNEL is not configured, guard disabled")
             return
+        if not self._user_session_string:
+            # Bots cannot read channel admin logs (BOT_METHOD_INVALID): without a user
+            # session every scan fails and pings the admins, so do not start at all.
+            logger.info("[ChannelGuard] CHANNEL_GUARD_SESSION_STRING is empty, guard disabled")
+            return
         self._app = app
         self._loop = app.loop
         self.initialize_from_db()
