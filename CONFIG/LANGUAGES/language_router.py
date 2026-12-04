@@ -22,11 +22,42 @@ class LanguageRouter:
             'ar': 'messages_AR.py',
             'in': 'messages_IN.py',
             'zh': 'messages_ZH.py',
-            'ja': 'messages_JA.py'
+            'ja': 'messages_JA.py',
+            'uk': 'messages_UA.py'
         }
-        self.default_language = 'en'
+        self._default_language = None
         self._cached_messages = {}
-        
+
+    @property
+    def default_language(self) -> str:
+        # Resolved lazily: the router may be created while CONFIG.config is still importing
+        if self._default_language is None:
+            lang = self._configured_default_language()
+            try:
+                from CONFIG.config import Config  # noqa: F401  (cache only once config is importable)
+                self._default_language = lang
+            except Exception:
+                return lang
+        return self._default_language
+
+    @default_language.setter
+    def default_language(self, value: str) -> None:
+        self._default_language = value
+
+    def _configured_default_language(self) -> str:
+        """Default language from Config.DEFAULT_LANGUAGE or the DEFAULT_LANGUAGE env var."""
+        lang = os.environ.get('DEFAULT_LANGUAGE')
+        if not lang:
+            try:
+                from CONFIG.config import Config
+                lang = getattr(Config, 'DEFAULT_LANGUAGE', None)
+            except Exception:
+                lang = None
+        lang = (lang or 'en').strip().lower()
+        if lang == 'ua':
+            lang = 'uk'
+        return lang if lang in self.available_languages else 'en'
+
     def get_user_language(self, user_id: int) -> str:
         """
         Get user's selected language from lang.txt file in user directory
@@ -131,7 +162,8 @@ class LanguageRouter:
             'ar': '🇸🇦 العربية',
             'in': '🇮🇳 हिन्दी',
             'zh': '🇨🇳 中文',
-            'ja': '🇯🇵 日本語'
+            'ja': '🇯🇵 日本語',
+            'uk': '🇺🇦 Українська'
         }
     
     def _load_messages_with_ast(self, messages_path: str) -> Dict[str, Any]:
