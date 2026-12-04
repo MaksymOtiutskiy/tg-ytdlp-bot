@@ -86,6 +86,35 @@ def send_reply_keyboard_always(user_id, mode="2x3"):
     except Exception as e:
         logger.warning(f"Failed to send persistent reply keyboard: {e}")
 
+# A reply keyboard stays in the user's Telegram once sent, so it is sent once per mode instead of
+# after every message (each resend was a new blank message, as Telegram cannot add it by editing).
+_KEYBOARD_SENT_FILE = "keyboard_sent.txt"
+
+
+def _keyboard_needs_sending(user_dir, keyboard_file, mode):
+    marker = os.path.join(user_dir, _KEYBOARD_SENT_FILE)
+    try:
+        with open(marker, "r") as f:
+            if f.read().strip() != mode:
+                return True
+        # /keyboard changed the setting (or turned it off and on) after the last send;
+        # 2 s of slack, as a restore from the database writes both files at about the same time
+        if os.path.exists(keyboard_file) and os.path.getmtime(keyboard_file) > os.path.getmtime(marker) + 2:
+            return True
+        return False
+    except OSError:
+        return True
+
+
+def _mark_keyboard_sent(user_dir, mode):
+    try:
+        os.makedirs(user_dir, exist_ok=True)
+        with open(os.path.join(user_dir, _KEYBOARD_SENT_FILE), "w") as f:
+            f.write(mode)
+    except OSError as e:
+        logger.warning(f"Failed to save keyboard state: {e}")
+
+
 # Remove conflicting on_message from decorators.py
 # It should live only in handler_registry.py
 
@@ -138,8 +167,9 @@ def reply_with_keyboard(func):
                 elif len(args) > 1 and hasattr(args[1], 'text'):
                     is_keyboard_command = args[1].text == "/keyboard"
                 
-                if not is_keyboard_command:
+                if not is_keyboard_command and _keyboard_needs_sending(user_dir, keyboard_file, keyboard_mode):
                     send_reply_keyboard_always(user_id, keyboard_mode)
+                    _mark_keyboard_sent(user_dir, keyboard_mode)
         
         return result
 
