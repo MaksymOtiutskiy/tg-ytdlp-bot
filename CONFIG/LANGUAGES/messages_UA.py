@@ -2221,3 +2221,5 @@ class Messages(object):
     GROUP_PAUSED_MSG = "⏸ Перекур: посилання не качаю до /resume."
     GROUP_PAUSED_FOR_MSG = "⏸ Перекур: посилання не качаю до {time}. /resume, щоб повернути раніше."
     GROUP_RESUMED_MSG = "▶️ Знову в ділі: посилання качаються."
+    GROUP_LINKS_ON_MSG = "🔗 Посилання тут качаються. /links off: тільки балачки, без скачування."
+    GROUP_LINKS_OFF_MSG = "🔕 Посилання тут не качаються, бот тільки балакає. /links on: знову качати."

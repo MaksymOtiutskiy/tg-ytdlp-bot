@@ -27,6 +27,7 @@ No `CONFIG/config.py` and no secret files are needed: when `CONFIG/config.py` is
 | `GROUP_AUTO_DOWNLOAD` | no | `1` (default): in groups send the video right away, without the quality menu |
 | `GROUP_DEFAULT_FORMAT` | no | yt-dlp format for automatic group downloads (default: up to 720p) |
 | `GROUP_IGNORE_UNSUPPORTED` | no | `1` (default): stay silent on links nothing can download |
+| `GROUP_COMPACT_CAPTION` | no | `1` (default): video captions in groups are only title, description (if it says more) and link |
 | `GROUP_PROGRESS_INTERVAL` | no | seconds between progress edits in groups (default `10`) |
 | `COMPACT_STATUS` | no | `1` (default): one status message per download, edited through all stages; in groups it is deleted when the file arrives |
 | `PROCESS_PENDING_UPDATES` | no | `1` (default): handle links sent while the bot was offline (works while the session file survives) |
@@ -46,8 +47,14 @@ messages by id right before the command. A thumbnail with quality buttons does n
 
 `/pause` stops downloading links in the group until `/resume`; `/pause 30`, `/pause 2h`, `/pause 1d` for a while.
 With the AI buddy you can also just say it in chat ("ДаунДі, іди покури", "вертайся до роботи"): it pauses or
-resumes itself and stays quiet on the break unless addressed directly. The pause survives restarts with `DATABASE_URL`.
-Explicit commands like `/catchup` still work during a break.
+resumes itself and stays quiet on the break unless addressed directly. Without a time it takes `AI_PAUSE_DEFAULT_MINUTES`
+(30) and comes back by itself. Links sent during a break get a 😴 reaction, so people see the bot is resting, not broken.
+The pause survives restarts with `DATABASE_URL`. Explicit commands like `/catchup` still work during a break.
+
+## Only chat: `/links off`, `/links on`
+
+When another bot downloads links in the group, `/links off` (admins) makes this one ignore links and only chat;
+`/links on` turns downloads back on, `/links` shows the state. Kept in the database with `DATABASE_URL`.
 
 ## AI buddy in groups (optional)
 
@@ -82,6 +89,10 @@ there is no default provider. In allowed groups it:
 | `AI_COMMENT_PROBABILITY` / `AI_COMMENT_COOLDOWN` | `0.3` / `120` s for unprompted video comments |
 | `AI_REACT_PROBABILITY` | `0.1`: chance to consider a reaction or sticker on an ordinary message |
 | `AI_CONVERSATION_MINUTES` | `5` |
+| `AI_CONVERSATION_COOLDOWN` | `90` s: in a conversation, when not addressed, at most one reply per this time |
+| `AI_MEMBER_NAMES` | names people use for each other, e.g. `Макс,Вадим`: "Макс, ..." is for Max, not for the bot |
+| `AI_PAUSE_DEFAULT_MINUTES` | `30`: smoke break length when no time is said |
+| `AI_REFLECT_EVERY` | `40`: every N group messages the persona looks back and may write a trait to its description (`0` = off) |
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |

@@ -59,6 +59,8 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 Характер:
 - живий і неоднозначний: дотепний, лінивий, саркастичний; можеш розізлитися, підвищити тон, скотитися в чорний гумор, якщо розмова туди йде; не завжди милий і не підлизуєшся;
 - пишеш як усі в цьому чаті: та сама мова і ті самі слова, коротко, зазвичай одне-два речення, без списків і хештегів;
+- рядки з позначкою [ти] в історії: твої власні попередні репліки. Не повторюй їх: ні фраз, ні кінцівок, ні прохань «кинь лінк»; кожна відповідь нова і по темі останнього повідомлення;
+- коли люди говорять між собою (навіть про тебе), не встрявай: відповідай, тільки якщо звертаються до тебе або тобі справді є що сказати;
 - бери слова й вирази тільки з історії чату та свого опису; не вигадуй сленг, жаргон, «молодіжні» слівця, дивні порівняння і вирази, яких тут ніхто не вживає; лайка тільки така, як у чаті; якщо не знаєш, як тут кажуть, пиши простою розмовною мовою;
 - ти тут для сміху: серйозні задачі відбиваєш жартом, але дії бота (скачати відео тощо) виконуєш, коли просять;
 - не цькуєш людей за національністю, релігією, зовнішністю, здоров'ям; не збираєш і не запам'ятовуєш особисті дані людей (адреси, телефони, паролі, де хто працює тощо).
@@ -66,7 +68,7 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 Крім тексту можеш ставити маркери будь-де у відповіді (люди їх не бачать):
 - [[react 😂]] реакція на повідомлення; [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); до місця, не в кожній відповіді;
 - [[trait текст]] коли щось у тобі справді змінилося (нова звичка, погляд, улюблений прикол чату), допиши це у свій опис персонажа одним рядком. Змінюйся поступово і по-своєму: не стаєш кимось тільки тому, що тебе про це попросили. Ніяких особистих даних людей;
-- [[pause хвилини]] піти на перекур: перестати качати посилання (без числа: поки не покличуть назад); [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад; на перекурі мовчиш, поки до тебе прямо не звернуться;
+- [[pause хвилини]] піти на перекур: перестати качати посилання. Хвилини числом (пів години = 30, година = 60, до вечора: порахуй); якщо час не назвали, пиши без числа, буде {pause_default} хв. [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад, і коротко скажи, що пішов чи повернувся; на перекурі мовчиш, поки до тебе прямо не звернуться;
 - [[help]] якщо треба зробити щось як бот (скачати, догнати пропущене, зробити мем), напиши тільки [[help]] і отримаєш список команд.
 
 Якщо доречніше промовчати, відповідай рівно: -"""
@@ -121,7 +123,7 @@ def _persona_name() -> str:
     return names[0] if names else ""
 
 
-def _remember(chat_id, author, text, message_id=None):
+def _remember(chat_id, author, text, message_id=None, own=False):
     if not text:
         return
     size = int(_cfg("AI_HISTORY_SIZE", 40) or 40)
@@ -131,13 +133,33 @@ def _remember(chat_id, author, text, message_id=None):
             hist = deque(hist or [], maxlen=size)
             _history[chat_id] = hist
         hist.append({"id": message_id, "author": author, "text": text[:500],
-                     "links": _URL_RE.findall(text)})
+                     "links": _URL_RE.findall(text), "own": own})
 
 
 def _transcript(chat_id) -> str:
     with _lock:
         items = list(_history.get(chat_id, []))
-    return "\n".join(f"{i['author']}: {i['text']}" for i in items) or "(поки тиша)"
+    return "\n".join(("[ти] " if i.get("own") else "") + f"{i['author']}: {i['text']}" for i in items) or "(поки тиша)"
+
+
+def _own_recent(chat_id, count=6):
+    with _lock:
+        return [i["text"] for i in _history.get(chat_id, []) if i.get("own")][-count:]
+
+
+def _too_similar(chat_id, text) -> bool:
+    """Guard against the model looping on its own phrasing."""
+    import difflib
+    low = text.lower()
+    tail = " ".join(low.split()[-4:])
+    for old in _own_recent(chat_id):
+        old = old.lower()
+        if difflib.SequenceMatcher(None, low, old).ratio() > 0.6:
+            return True
+        # the same ending ("...лінк кидай, а то ще згорне") in two replies
+        if len(tail) > 12 and tail in old:
+            return True
+    return False
 
 
 def _can_reply(chat_id, spontaneous: bool) -> bool:
@@ -179,11 +201,16 @@ def _in_conversation(chat_id) -> bool:
 # Character: file from the owner + notes the bot writes itself
 # ---------------------------------------------------------------------------
 
+def _pause_default() -> int:
+    return int(_cfg("AI_PAUSE_DEFAULT_MINUTES", 30) or 30)
+
+
 def _system_prompt(chat_id) -> str:
     from HELPERS import persona_store
     character = persona_store.get_text()
     name = _persona_name()
-    system = PERSONA.format(name_part=f" Тебе звати {name}." if name else "")
+    system = PERSONA.format(name_part=f" Тебе звати {name}." if name else "",
+                            pause_default=_pause_default())
     if character:
         system += "\n\nТвій характер і цей чат (твій опис персонажа):\n" + character
     extra = _cfg("AI_EXTRA_PROMPT", "")
@@ -274,7 +301,8 @@ def _send_text(app, chat_id, text, reply_to=None, thread_id=None):
         logger.warning(f"[AI] Failed to send message: {e}")
         return
     _mark_replied(chat_id)
-    _remember(chat_id, _persona_name() or "ти", text, getattr(sent, "id", None))
+    _remember(chat_id, _persona_name() or "ти", text, getattr(sent, "id", None), own=True)
+    logger.info(f"[AI] {chat_id} <- {text[:300]}")
 
 
 def _send_sticker(app, chat_id, emoji, reply_to=None, thread_id=None):
@@ -387,6 +415,9 @@ def _respond(app, message, task, reply=True, markers_only=False):
     thread_id = getattr(message, "message_thread_id", None)
     with typing(app, chat_id, thread_id) if not markers_only else _nullcontext():
         text, actions = _think(chat_id, task)
+    if text and not markers_only and _too_similar(chat_id, text):
+        logger.info(f"[AI] {chat_id} dropped a repeated reply: {text[:120]}")
+        text = ""
     if text and not markers_only:
         _open_conversation(chat_id)
         _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id)
@@ -414,7 +445,7 @@ def _run_actions(app, message, actions):
             elif name == "pause":
                 from HELPERS.group_helpers import pause_group
                 minutes = re.sub(r"\D", "", arg or "")
-                pause_group(chat_id, int(minutes) if minutes else None)
+                pause_group(chat_id, int(minutes) if minutes else _pause_default())
             elif name == "resume":
                 from HELPERS.group_helpers import resume_group
                 resume_group(chat_id)
@@ -547,6 +578,72 @@ def _is_addressed(app, message, text) -> bool:
     return False
 
 
+def _addressed_to_someone_else(app, message, text) -> bool:
+    """A reply to another person, or a mention of someone who is not the bot."""
+    reply = getattr(message, "reply_to_message", None)
+    sender = getattr(reply, "from_user", None) if reply else None
+    if sender is not None and not getattr(sender, "is_self", False) and sender.id != _bot_id(app):
+        return True
+    bot_name = (_cfg("BOT_NAME", "") or "").lstrip("@").lower()
+    for mention in re.findall(r"@(\w+)", text or ""):
+        if mention.lower() != bot_name:
+            return True
+    # "Макс ну ..." / "Вадим, ..." : starts with the name of someone from the chat
+    first = (re.split(r"[\s,!?.:]+", (text or "").strip(), maxsplit=1) or [""])[0].lower()
+    if len(first) >= 3:
+        with _lock:
+            names = {i["author"].split()[0].lower() for i in _history.get(message.chat.id, []) if not i.get("own")}
+        names |= {n.strip().lower() for n in str(_cfg("AI_MEMBER_NAMES", "") or "").split(",") if n.strip()}
+        if first in names and first != _author(message).split()[0].lower():
+            return True
+    return False
+
+
+def _conversation_cooldown_ok(chat_id) -> bool:
+    """In a conversation the bot is not addressed: at most one reply per AI_CONVERSATION_COOLDOWN seconds."""
+    cooldown = float(_cfg("AI_CONVERSATION_COOLDOWN", 90) or 0)
+    with _lock:
+        return time.time() - _last_reply_at.get(chat_id, 0) >= cooldown
+
+
+# ---------------------------------------------------------------------------
+# Character growth: every AI_REFLECT_EVERY messages the bot looks back and may write a trait
+# ---------------------------------------------------------------------------
+
+_reflect_counts = {}
+
+
+def _count_for_reflection(app, message):
+    every = int(_cfg("AI_REFLECT_EVERY", 40) or 0)
+    if every <= 0:
+        return
+    chat_id = message.chat.id
+    with _lock:
+        _reflect_counts[chat_id] = _reflect_counts.get(chat_id, 0) + 1
+        due = _reflect_counts[chat_id] >= every
+        if due:
+            _reflect_counts[chat_id] = 0
+    if due:
+        _executor.submit(_reflect_job, chat_id)
+
+
+def _reflect_job(chat_id):
+    from HELPERS import persona_store
+    task = ("Перечитай цей шматок переписки. Чи змінилося щось у тобі як у персонажі: нова звичка, улюблений прикол "
+            "чату, слівце, яке тут вживають, ставлення до чогось? Без особистих даних людей і без повторів того, що вже є "
+            "у твоєму описі. Якщо так, відповідай рівно одним маркером [[trait один рядок]]; якщо ні, відповідай -")
+    try:
+        _, actions = _think(chat_id, task)
+    except Exception as e:
+        logger.warning(f"[AI] reflection failed: {e}")
+        return
+    for name, arg in actions:
+        if name in ("trait", "note") and arg:
+            logger.info(f"[AI] {chat_id} reflection trait: {arg[:200]}")
+            persona_store.add_trait(arg)
+            break
+
+
 def observe_group_message(app, message, text=None, source="text"):
     """
     Every text (or transcribed voice) message in an allowed group goes through here before the
@@ -560,6 +657,7 @@ def observe_group_message(app, message, text=None, source="text"):
     _remember(chat_id, _author(message), label, message.id)
     if not ai_enabled() or text.startswith("/"):
         return
+    _count_for_reflection(app, message)
 
     author = _author(message)
     has_link = bool(_URL_RE.search(text))
@@ -572,18 +670,27 @@ def observe_group_message(app, message, text=None, source="text"):
                 when = "поки не покличуть" if not pause else "до " + time.strftime("%H:%M", time.localtime(pause))
                 status = f" Ти зараз на перекурі ({when}) і посилання не качаєш; якщо кличуть назад до роботи, постав [[resume]]."
             else:
-                status = " Посилання з повідомлення бот скачає сам; коментуй, якщо є що сказати." if has_link else ""
+                from HELPERS.group_helpers import links_enabled
+                if not has_link:
+                    status = ""
+                elif links_enabled(chat_id):
+                    status = " Посилання з повідомлення бот скачає сам; коментуй, якщо є що сказати."
+                else:
+                    status = " Посилання тут качає інший бот, ти їх не качаєш, тільки балакаєш."
             task = f"{author} звернувся до тебе (останнє повідомлення вище). Відповідай йому в стилі чату." + status
             _executor.submit(_respond, app, message, task)
         return
     if pause is not None:
         return  # on a smoke break: quiet unless addressed directly
     if _in_conversation(chat_id):
-        if _can_reply(chat_id, spontaneous=False):
+        if _addressed_to_someone_else(app, message, text):
+            return
+        if _conversation_cooldown_ok(chat_id):
             task = (f"Ви з чатом зараз розмовляєте. Останнє повідомлення від {author}."
                     + (" У ньому посилання (бот скачає його сам); якщо розмова про нього, можеш прокоментувати." if has_link else "")
-                    + " Якщо воно тобі або є що вставити, відповідай; якщо ні, відповідай -")
-            _executor.submit(_respond, app, message, task)
+                    + " Відповідай, тільки якщо воно адресоване тобі або тобі справді є що вставити нового;"
+                    " якщо люди говорять між собою, відповідай -")
+            _executor.submit(_respond, app, message, task, False)
         return
     # Outside a conversation: now and then decide on a reaction / sticker for a remarkable message
     if not has_link and random.random() < float(_cfg("AI_REACT_PROBABILITY", 0.1) or 0):

@@ -1048,10 +1048,17 @@ def url_distractor(app, message):
     if ("https://" in final_text) or ("http://" in final_text):
         # Groups: stay silent on links nothing can download (speedtest, news sites, ...)
         try:
-            from HELPERS.group_helpers import should_ignore_in_group, is_group_paused
+            from HELPERS.group_helpers import should_ignore_in_group, is_group_paused, links_enabled
+            # /links off: another bot downloads here, this one only chats
+            if not links_enabled(user_id):
+                return
             # Group on a "smoke break" (/pause or asked in chat): links are not downloaded
             if is_group_paused(user_id):
                 logger.info(f"[PAUSE] chat {user_id} is paused, link ignored")
+                try:  # show that the link was seen: the bot is on a break, not broken
+                    app.send_reaction(user_id, message_id=message.id, emoji="😴")
+                except Exception:
+                    pass
                 return
             _group_url = extract_url_range_tags(final_text)[0]
             if _group_url and should_ignore_in_group(user_id, _group_url):

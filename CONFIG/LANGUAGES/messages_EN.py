@@ -2220,3 +2220,5 @@ Use:
     GROUP_PAUSED_MSG = "⏸ Smoke break: links are not downloaded until /resume."
     GROUP_PAUSED_FOR_MSG = "⏸ Smoke break: links are not downloaded until {time}. /resume to come back earlier."
     GROUP_RESUMED_MSG = "▶️ Back to work: links are downloaded again."
+    GROUP_LINKS_ON_MSG = "🔗 Links are downloaded here. /links off: only chat, no downloads."
+    GROUP_LINKS_OFF_MSG = "🔕 Links are not downloaded here, the bot only chats. /links on to turn downloads back on."

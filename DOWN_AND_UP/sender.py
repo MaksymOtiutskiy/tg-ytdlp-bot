@@ -112,6 +112,20 @@ def send_videos(
             cap += tags_block
         cap += link_block
 
+        # Groups: short caption (title, description only if it says more, link) without tags and bot credit
+        try:
+            if user_id < 0 and getattr(Config, "GROUP_COMPACT_CAPTION", True):
+                plain_title = re.sub(r"<[^>]+>", "", title_html or "").strip()
+                desc = (blockquote_content or "").strip()
+                cap = title_html or ""
+                if desc and desc != plain_title and plain_title not in desc[:len(plain_title) + 5]:
+                    cap += ("\n" if cap else "") + f"<blockquote expandable>{desc}</blockquote>"
+                if video_url:
+                    cap += ("\n" if cap else "") + safe_get_messages(user_id).CAPTION_VIDEO_URL_LINK_MSG.format(
+                        url=video_url, bot_mention="")
+        except Exception as _cap_e:
+            logger.warning(f"[GROUP] compact caption failed: {_cap_e}")
+
         def _should_generate_cover(video_path: str, duration_seconds: int) -> bool:
             try:
                 size_mb = os.path.getsize(video_path) / (1024 * 1024)

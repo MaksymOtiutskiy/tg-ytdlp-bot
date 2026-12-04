@@ -350,3 +350,55 @@ def pause_command(app, message):
         else:
             reply = getattr(messages, "GROUP_PAUSED_MSG", "⏸ Smoke break: links are not downloaded until /resume.")
     safe_send_message(chat_id, reply, message=message)
+
+
+# ---------------------------------------------------------------------------
+# Links on/off: the bot only chats and does not download links (for example when another
+# downloader bot serves the group). /links off | /links on, admins only, kept in the database.
+# ---------------------------------------------------------------------------
+
+_links_off = {}  # chat_id -> bool
+
+
+def links_enabled(chat_id) -> bool:
+    if not is_group_chat(chat_id):
+        return True
+    if chat_id not in _links_off:
+        try:
+            from HELPERS import state_store
+            _links_off[chat_id] = bool(state_store.kv_get(f"links_off:{chat_id}", False))
+        except Exception:
+            _links_off[chat_id] = False
+    return not _links_off[chat_id]
+
+
+def set_links(chat_id, on: bool):
+    _links_off[chat_id] = not on
+    try:
+        from HELPERS import state_store
+        if state_store.enabled():
+            threading.Thread(target=state_store.kv_set, args=(f"links_off:{chat_id}", not on), daemon=True).start()
+    except Exception as e:
+        logger.debug(f"[LINKS] save failed: {e}")
+    logger.info(f"[LINKS] chat {chat_id} link downloads {'on' if on else 'off'}")
+
+
+def links_command(app, message):
+    """/links off | /links on | /links (status). Admins only."""
+    from CONFIG.messages import safe_get_messages
+    from HELPERS.safe_messeger import safe_send_message
+    chat_id = message.chat.id
+    messages = safe_get_messages(chat_id)
+    sender = getattr(message, "from_user", None)
+    parts = (message.text or "").split()
+    arg = parts[1].lower() if len(parts) > 1 else ""
+    if arg in ("on", "off", "вкл", "викл", "выкл"):
+        if sender is None or int(sender.id) not in getattr(Config, "ADMIN", []):
+            safe_send_message(chat_id, getattr(messages, "CATCHUP_ADMIN_ONLY_MSG", "Admins only."), message=message)
+            return
+        set_links(chat_id, arg in ("on", "вкл"))
+    if links_enabled(chat_id):
+        text = getattr(messages, "GROUP_LINKS_ON_MSG", "🔗 Links are downloaded. /links off to only chat.")
+    else:
+        text = getattr(messages, "GROUP_LINKS_OFF_MSG", "🔕 Links are not downloaded here, the bot only chats. /links on to turn it back.")
+    safe_send_message(chat_id, text, message=message)

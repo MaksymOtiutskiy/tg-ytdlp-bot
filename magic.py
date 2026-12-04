@@ -228,6 +228,9 @@ if _allowed_groups:
     app.on_message(filters.group & filters.command("catchup"))(_wrap_group(lambda a, m: catchup_command(a, m) if _is_allowed_group(m) else None))
     # /pause [30|2h|1d] and /resume: stop / restart downloading links in the group ("smoke break")
     from HELPERS.group_helpers import pause_command
+    # /links on|off: download links in the group or only chat
+    from HELPERS.group_helpers import links_command
+    app.on_message(filters.group & filters.command("links"))(_wrap_group(lambda a, m: links_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command(["pause", "resume"]))(_wrap_group(lambda a, m: pause_command(a, m) if _is_allowed_group(m) else None))
 
     # Text/url handler in allowed groups (topic-aware)

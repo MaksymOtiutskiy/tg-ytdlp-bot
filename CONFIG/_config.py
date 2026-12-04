@@ -238,6 +238,7 @@ class Config(object):
     # In groups, download right away instead of showing the quality menu
     # (the menu is still available in private chat and via /format)
     GROUP_AUTO_DOWNLOAD = True
+    GROUP_COMPACT_CAPTION = True      # groups: title, description and link only (no tags, no bot credit)
     # yt-dlp format used for automatic group downloads (None = up to 720p)
     GROUP_DEFAULT_FORMAT = None
     # In groups, silently ignore links that no downloader supports
@@ -275,6 +276,10 @@ class Config(object):
     AI_COMMENT_COOLDOWN = 120         # seconds between unprompted video comments in a chat
     AI_REACT_PROBABILITY = 0.1        # chance to consider a reaction/sticker on an ordinary message
     AI_CONVERSATION_MINUTES = 5       # after a mention, keep listening to the chat this long
+    AI_CONVERSATION_COOLDOWN = 90     # in a conversation, not addressed: at most one reply per N seconds
+    AI_MEMBER_NAMES = None            # names people use for each other ("Макс,Вадим"): such messages are not for the bot
+    AI_PAUSE_DEFAULT_MINUTES = 30     # "go have a smoke" without a time
+    AI_REFLECT_EVERY = 40             # every N group messages the persona may write a trait (0 = off)
     AI_PRIVATE_USERS = None           # who may chat with the persona in private: None = admins (ADMIN),
                                       # "123,456" = these ids, "all" = everyone, "off" = nobody
     AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit

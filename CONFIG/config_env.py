@@ -120,6 +120,7 @@ Config.DEFAULT_LANGUAGE = _env("DEFAULT_LANGUAGE", getattr(Config, "DEFAULT_LANG
 Config.MAX_CONCURRENT_DOWNLOADS = _int("MAX_CONCURRENT_DOWNLOADS", getattr(Config, "MAX_CONCURRENT_DOWNLOADS", 0))
 Config.GROUP_AUTO_DOWNLOAD = _bool("GROUP_AUTO_DOWNLOAD", getattr(Config, "GROUP_AUTO_DOWNLOAD", True))
 Config.GROUP_DEFAULT_FORMAT = _env("GROUP_DEFAULT_FORMAT", getattr(Config, "GROUP_DEFAULT_FORMAT", None))
+Config.GROUP_COMPACT_CAPTION = _bool("GROUP_COMPACT_CAPTION", getattr(Config, "GROUP_COMPACT_CAPTION", True))
 Config.GROUP_IGNORE_UNSUPPORTED = _bool("GROUP_IGNORE_UNSUPPORTED", getattr(Config, "GROUP_IGNORE_UNSUPPORTED", True))
 Config.GROUP_PROGRESS_INTERVAL = _int("GROUP_PROGRESS_INTERVAL", getattr(Config, "GROUP_PROGRESS_INTERVAL", 10))
 Config.COMPACT_STATUS = _bool("COMPACT_STATUS", getattr(Config, "COMPACT_STATUS", True))
@@ -130,11 +131,11 @@ Config.CATCHUP_MAX = _int("CATCHUP_MAX", getattr(Config, "CATCHUP_MAX", 200))
 
 # --- AI buddy (off until AI_PROVIDER, AI_API_KEY and AI_MODEL are set) -----------
 for _name in ("AI_PROVIDER", "AI_API_KEY", "AI_BASE_URL", "AI_MODEL", "AI_EXTRA_BODY", "AI_EFFORT",
-              "AI_PERSONA_NAME", "AI_PERSONA_FILE", "AI_EXTRA_PROMPT", "AI_NOTES_DIR", "AI_PRIVATE_USERS",
+              "AI_PERSONA_NAME", "AI_PERSONA_FILE", "AI_EXTRA_PROMPT", "AI_NOTES_DIR", "AI_PRIVATE_USERS", "AI_MEMBER_NAMES",
               "STT_BASE_URL", "STT_API_KEY", "STT_MODEL", "STT_LANGUAGE"):
     setattr(Config, _name, _env(_name, getattr(Config, _name, None)))
 for _name, _default in (("AI_MAX_TOKENS", 2000), ("AI_COMMENT_COOLDOWN", 120), ("AI_MAX_REPLIES_PER_HOUR", 0),
-                        ("AI_HISTORY_SIZE", 40), ("AI_TOOL_STEPS", 2), ("AI_NOTES_MAX", 30), ("STT_MAX_SECONDS", 600)):
+                        ("AI_HISTORY_SIZE", 40), ("AI_CONVERSATION_COOLDOWN", 90), ("AI_PAUSE_DEFAULT_MINUTES", 30), ("AI_REFLECT_EVERY", 40), ("AI_TOOL_STEPS", 2), ("AI_NOTES_MAX", 30), ("STT_MAX_SECONDS", 600)):
     setattr(Config, _name, _int(_name, getattr(Config, _name, _default)))
 for _name, _default in (("AI_TEMPERATURE", 0.7), ("AI_COMMENT_PROBABILITY", 0.3), ("AI_REACT_PROBABILITY", 0.1),
                         ("AI_CONVERSATION_MINUTES", 5)):
