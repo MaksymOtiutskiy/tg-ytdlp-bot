@@ -476,7 +476,9 @@ if __name__ == "__main__":
             app.start()
             start_channel_guard(app)
             print(f"✅ Running as {leader.role()} leader ({leader.INSTANCE})")
-            leader.wait_until_lost()
+            # Keep the event loop running (it handles the updates) while the lease is checked in a thread
+            import asyncio
+            app.loop.run_until_complete(asyncio.to_thread(leader.wait_until_lost))
             state_store.sync()
             state_store.set_writer(False)
             try:
