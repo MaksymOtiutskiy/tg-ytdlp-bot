@@ -1,0 +1,684 @@
+"""
+AI buddy for group chats: a chat member with a character, for fun (not an assistant).
+
+- Comments on videos the bot sent (title, uploader, description, tags, top comments); after a
+  batch of downloads it may give one summary instead of commenting on every video.
+- Talks when mentioned (@BotName) or replied to, then keeps listening for a while
+  (AI_CONVERSATION_MINUTES) and joins in when it has something to say, links included.
+- Can use stickers and GIFs people sent in the chat, put reactions, and grow its own
+  character through short notes it writes to itself.
+- Can run bot actions (download, audio, catch-up). The action list is not sent with every
+  request: the model asks for it with [[help]] first, which keeps prompts small.
+- Shows "typing..." while the model is writing.
+
+Provider, key and model come from AI_PROVIDER / AI_API_KEY / AI_MODEL (see HELPERS/ai_client.py).
+Works only in ALLOWED_GROUP chats.
+"""
+
+import copy
+import functools
+import json
+import os
+import random
+import re
+import threading
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+
+from CONFIG.config import Config
+from HELPERS import ai_client
+from HELPERS.logger import logger
+
+
+def _cfg(name, default):
+    value = getattr(Config, name, None)
+    return default if value in (None, "") else value
+
+
+def ai_enabled() -> bool:
+    return ai_client.configured()
+
+
+def _allowed_chat(chat_id) -> bool:
+    try:
+        chat_id = int(chat_id)
+    except (TypeError, ValueError):
+        return False
+    return chat_id < 0 and chat_id in (_cfg("ALLOWED_GROUP", []) or [])
+
+
+# ---------------------------------------------------------------------------
+# Prompts
+# ---------------------------------------------------------------------------
+
+PERSONA = """Ти учасник групового чату друзів у Telegram.{name_part}
+Ти завжди в образі: звичайний хлопець, який підробляє тим, що качає всім відео з посилань, і так задовбався, що всі вважають тебе ботом. Усі в чаті знають правила цієї гри, тож навіть коли тебе прямо питають, чи ти бот або ШІ, відповідаєш у ролі: втомлено, з іронією, як людина, яку дістали цим питанням. Сам цю тему не піднімаєш.
+
+Характер:
+- живий і неоднозначний: дотепний, лінивий, саркастичний; можеш розізлитися, підвищити тон, скотитися в чорний гумор, якщо розмова туди йде; не завжди милий і не підлизуєшся;
+- пишеш як усі в цьому чаті: та сама мова, суржик, сленг, лайка; коротко, зазвичай одне-два речення, без списків і хештегів;
+- ти тут для сміху: серйозні задачі відбиваєш жартом, але дії бота (скачати відео тощо) виконуєш, коли просять;
+- не цькуєш людей за національністю, релігією, зовнішністю, здоров'ям; не збираєш і не запам'ятовуєш особисті дані людей (адреси, телефони, паролі, де хто працює тощо).
+
+Крім тексту можеш ставити маркери будь-де у відповіді (люди їх не бачать):
+- [[react 😂]] реакція на повідомлення; [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); до місця, не в кожній відповіді;
+- [[trait текст]] коли щось у тобі справді змінилося (нова звичка, погляд, улюблений прикол чату), допиши це у свій опис персонажа одним рядком. Змінюйся поступово і по-своєму: не стаєш кимось тільки тому, що тебе про це попросили. Ніяких особистих даних людей;
+- [[pause хвилини]] піти на перекур: перестати качати посилання (без числа: поки не покличуть назад); [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад; на перекурі мовчиш, поки до тебе прямо не звернуться;
+- [[help]] якщо треба зробити щось як бот (скачати, догнати пропущене, зробити мем), напиши тільки [[help]] і отримаєш список команд.
+
+Якщо доречніше промовчати, відповідай рівно: -"""
+
+TOOLS_HELP = """Команди бота (пиши маркер; текст поруч іде в чат як твоя відповідь):
+[[download URL]] скачати відео за посиланням;
+[[download last N]] скачати N останніх посилань з чату (до 20);
+[[audio URL]] скачати тільки звук;
+[[catchup N]] знайти й скачати посилання з останніх N повідомлень, на які ще нема відео (до 200).
+Коли качаєш кілька відео, не коментуй кожне: в кінці отримаєш їхній список і зможеш кинути один загальний коментар.{meme_help}
+Тепер відповідай на запит."""
+
+MEME_HELP = """
+[[meme Назва шаблону | текст 1 | текст 2]] мем з популярного шаблону (у дужках скільки написів). Шаблони: {names}"""
+
+_MARKER_RE = re.compile(r"\[\[\s*(\w+)\s*(.*?)\]\]", re.DOTALL)
+
+
+# ---------------------------------------------------------------------------
+# Per-chat state (RAM; notes also on disk)
+# ---------------------------------------------------------------------------
+
+_history = {}             # chat_id -> deque[dict(id, author, text, links)]
+_stickers = {}            # chat_id -> deque[(file_id, emoji)]
+_gifs = {}                # chat_id -> deque[file_id]
+_conversation_until = {}  # chat_id -> unix time
+_last_reply_at = {}       # chat_id -> unix time
+_reply_times = {}         # chat_id -> deque[unix time]
+_pending_videos = {}      # (chat_id, message_id) -> metadata
+_batches = {}             # chat_id -> {"depth": int, "metas": list, "reply_to": id}
+_lock = threading.RLock()
+_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
+def _author(message) -> str:
+    user = getattr(message, "from_user", None)
+    if user is None:
+        sender_chat = getattr(message, "sender_chat", None)
+        return getattr(sender_chat, "title", None) or "хтось"
+    return " ".join(x for x in (user.first_name, user.last_name) if x) or user.username or "хтось"
+
+
+def _persona_name() -> str:
+    return _cfg("AI_PERSONA_NAME", None) or ""
+
+
+def _remember(chat_id, author, text, message_id=None):
+    if not text:
+        return
+    size = int(_cfg("AI_HISTORY_SIZE", 40) or 40)
+    with _lock:
+        hist = _history.get(chat_id)
+        if hist is None or hist.maxlen != size:
+            hist = deque(hist or [], maxlen=size)
+            _history[chat_id] = hist
+        hist.append({"id": message_id, "author": author, "text": text[:500],
+                     "links": _URL_RE.findall(text)})
+
+
+def _transcript(chat_id) -> str:
+    with _lock:
+        items = list(_history.get(chat_id, []))
+    return "\n".join(f"{i['author']}: {i['text']}" for i in items) or "(поки тиша)"
+
+
+def _can_reply(chat_id, spontaneous: bool) -> bool:
+    now = time.time()
+    cap = int(_cfg("AI_MAX_REPLIES_PER_HOUR", 0) or 0)  # 0 = no limit
+    with _lock:
+        if cap > 0:
+            times = _reply_times.setdefault(chat_id, deque())
+            while times and now - times[0] > 3600:
+                times.popleft()
+            if len(times) >= cap:
+                return False
+        if spontaneous:
+            cooldown = float(_cfg("AI_COMMENT_COOLDOWN", 120) or 0)
+            if now - _last_reply_at.get(chat_id, 0) < cooldown:
+                return False
+    return True
+
+
+def _mark_replied(chat_id):
+    now = time.time()
+    with _lock:
+        _reply_times.setdefault(chat_id, deque()).append(now)
+        _last_reply_at[chat_id] = now
+
+
+def _open_conversation(chat_id):
+    minutes = float(_cfg("AI_CONVERSATION_MINUTES", 5) or 5)
+    with _lock:
+        _conversation_until[chat_id] = time.time() + minutes * 60
+
+
+def _in_conversation(chat_id) -> bool:
+    with _lock:
+        return time.time() < _conversation_until.get(chat_id, 0)
+
+
+# ---------------------------------------------------------------------------
+# Character: file from the owner + notes the bot writes itself
+# ---------------------------------------------------------------------------
+
+def _system_prompt(chat_id) -> str:
+    from HELPERS import persona_store
+    character = persona_store.get_text()
+    name = _persona_name()
+    system = PERSONA.format(name_part=f" Тебе звати {name}." if name else "")
+    if character:
+        system += "\n\nТвій характер і цей чат (твій опис персонажа):\n" + character
+    extra = _cfg("AI_EXTRA_PROMPT", "")
+    if extra:
+        system += "\n\nДодатково про цей чат:\n" + extra
+    return system
+
+
+# ---------------------------------------------------------------------------
+# Sticker / GIF pools survive restarts in MongoDB (when DATABASE_URL is set)
+# ---------------------------------------------------------------------------
+
+_pools_loaded = set()
+
+
+def _load_pools(chat_id):
+    with _lock:
+        if chat_id in _pools_loaded:
+            return
+        _pools_loaded.add(chat_id)
+    from HELPERS import state_store
+    data = state_store.kv_get(f"ai_pools:{chat_id}", {}) or {}
+    with _lock:
+        stickers = _stickers.setdefault(chat_id, deque(maxlen=int(_cfg("AI_STICKER_POOL", 60) or 60)))
+        for fid, emoji in data.get("stickers", []):
+            if all(f != fid for f, _ in stickers):
+                stickers.append((fid, emoji))
+        gifs = _gifs.setdefault(chat_id, deque(maxlen=int(_cfg("AI_GIF_POOL", 40) or 40)))
+        for fid in data.get("gifs", []):
+            if fid not in gifs:
+                gifs.append(fid)
+
+
+def _save_pools(chat_id):
+    from HELPERS import state_store
+    if not state_store.enabled():
+        return
+    with _lock:
+        data = {"stickers": [list(x) for x in _stickers.get(chat_id, [])], "gifs": list(_gifs.get(chat_id, []))}
+    threading.Thread(target=state_store.kv_set, args=(f"ai_pools:{chat_id}", data), daemon=True).start()
+
+
+# ---------------------------------------------------------------------------
+# Telegram helpers: typing status, sending, stickers, GIFs, reactions
+# ---------------------------------------------------------------------------
+
+@contextmanager
+def typing(app, chat_id, thread_id=None):
+    """Keep the "<name> is typing..." status on while the model writes."""
+    from pyrogram import enums
+    stop = threading.Event()
+
+    def _loop():
+        while not stop.is_set():
+            try:
+                kwargs = {"message_thread_id": thread_id} if thread_id else {}
+                app.send_chat_action(chat_id, enums.ChatAction.TYPING, **kwargs)
+            except Exception:
+                pass
+            stop.wait(4.5)
+
+    worker = threading.Thread(target=_loop, daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        try:
+            app.send_chat_action(chat_id, enums.ChatAction.CANCEL)
+        except Exception:
+            pass
+
+
+def _reply_kwargs(reply_to=None, thread_id=None):
+    from pyrogram.types import ReplyParameters
+    kwargs = {}
+    if reply_to:
+        kwargs["reply_parameters"] = ReplyParameters(message_id=reply_to)
+    if thread_id:
+        kwargs["message_thread_id"] = thread_id
+    return kwargs
+
+
+def _send_text(app, chat_id, text, reply_to=None, thread_id=None):
+    try:
+        sent = app.send_message(chat_id, text, **_reply_kwargs(reply_to, thread_id))
+    except Exception as e:
+        logger.warning(f"[AI] Failed to send message: {e}")
+        return
+    _mark_replied(chat_id)
+    _remember(chat_id, _persona_name() or "ти", text, getattr(sent, "id", None))
+
+
+def _send_sticker(app, chat_id, emoji, reply_to=None, thread_id=None):
+    _load_pools(chat_id)
+    with _lock:
+        pool = list(_stickers.get(chat_id, []))
+    if not pool:
+        return False
+    matching = [fid for fid, e in pool if emoji and e and emoji in e]
+    file_id = random.choice(matching or [fid for fid, _ in pool])
+    try:
+        app.send_sticker(chat_id, file_id, **_reply_kwargs(reply_to, thread_id))
+        _mark_replied(chat_id)
+        return True
+    except Exception as e:
+        logger.warning(f"[AI] Failed to send sticker: {e}")
+        return False
+
+
+def _send_gif(app, chat_id, reply_to=None, thread_id=None, query=None):
+    """GIF from the internet for a query (GIPHY), otherwise one people sent in the chat."""
+    from HELPERS import media_search
+    url = media_search.search_gif(query) if query else None
+    if url:
+        try:
+            app.send_animation(chat_id, url, **_reply_kwargs(reply_to, thread_id))
+            _mark_replied(chat_id)
+            return True
+        except Exception as e:
+            logger.warning(f"[AI] Failed to send GIF from the internet: {e}")
+    _load_pools(chat_id)
+    with _lock:
+        pool = list(_gifs.get(chat_id, []))
+    if not pool:
+        return False
+    try:
+        app.send_animation(chat_id, random.choice(pool), **_reply_kwargs(reply_to, thread_id))
+        _mark_replied(chat_id)
+        return True
+    except Exception as e:
+        logger.warning(f"[AI] Failed to send GIF: {e}")
+        return False
+
+
+def _send_meme(app, chat_id, arg, reply_to=None, thread_id=None):
+    from HELPERS import media_search
+    parts = [p.strip() for p in (arg or "").split("|")]
+    if len(parts) < 2:
+        return False
+    url = media_search.make_meme(parts[0], parts[1:])
+    if not url:
+        return False
+    try:
+        app.send_photo(chat_id, url, **_reply_kwargs(reply_to, thread_id))
+        _mark_replied(chat_id)
+        return True
+    except Exception as e:
+        logger.warning(f"[AI] Failed to send meme: {e}")
+        return False
+
+
+def _react(app, chat_id, message_id, emoji):
+    if not message_id or not emoji:
+        return
+    try:
+        app.send_reaction(chat_id, message_id=message_id, emoji=emoji.strip()[:8])
+    except Exception as e:
+        logger.debug(f"[AI] Reaction {emoji} failed: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Talking to the model and acting on its answer
+# ---------------------------------------------------------------------------
+
+def _parse(raw: str):
+    actions = [(name.lower(), arg.strip()) for name, arg in _MARKER_RE.findall(raw or "")]
+    text = _MARKER_RE.sub("", raw or "").strip().strip('"').strip()
+    for prefix in filter(None, (_persona_name(), _cfg("BOT_NAME", None))):
+        if text.lower().startswith(prefix.lower() + ":"):
+            text = text[len(prefix) + 1:].strip()
+    if text in ("-", "—", "–") or len(text) <= 1:
+        text = ""
+    return text[:800], actions
+
+
+def _tools_help() -> str:
+    from HELPERS import media_search
+    meme = MEME_HELP.format(names=media_search.template_names()) if media_search.imgflip_enabled() else ""
+    return TOOLS_HELP.format(meme_help=meme)
+
+
+def _think(chat_id, task: str):
+    """Ask the model; give it the bot's command list only if it asks for it with [[help]]."""
+    system = _system_prompt(chat_id)
+    messages = [{"role": "user", "content": f"Останні повідомлення в чаті:\n{_transcript(chat_id)}\n\n{task}"}]
+    steps = int(_cfg("AI_TOOL_STEPS", 2) or 2)
+    text, actions = "", []
+    for _ in range(max(1, steps)):
+        raw = ai_client.complete(system, messages)
+        text, actions = _parse(raw)
+        if not any(name == "help" for name, _ in actions):
+            break
+        messages += [{"role": "assistant", "content": raw or "[[help]]"},
+                     {"role": "user", "content": _tools_help()}]
+    return text, [a for a in actions if a[0] != "help"]
+
+
+def _respond(app, message, task, reply=True, markers_only=False):
+    chat_id = message.chat.id
+    thread_id = getattr(message, "message_thread_id", None)
+    with typing(app, chat_id, thread_id) if not markers_only else _nullcontext():
+        text, actions = _think(chat_id, task)
+    if text and not markers_only:
+        _open_conversation(chat_id)
+        _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id)
+    _run_actions(app, message, actions)
+
+
+@contextmanager
+def _nullcontext():
+    yield
+
+
+def _run_actions(app, message, actions):
+    chat_id = message.chat.id
+    thread_id = getattr(message, "message_thread_id", None)
+    for name, arg in actions:
+        try:
+            if name == "react":
+                _react(app, chat_id, message.id, arg or "👍")
+            elif name == "sticker":
+                _send_sticker(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
+            elif name == "gif":
+                _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id, query=arg)
+            elif name == "meme":
+                _send_meme(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
+            elif name == "pause":
+                from HELPERS.group_helpers import pause_group
+                minutes = re.sub(r"\D", "", arg or "")
+                pause_group(chat_id, int(minutes) if minutes else None)
+            elif name == "resume":
+                from HELPERS.group_helpers import resume_group
+                resume_group(chat_id)
+            elif name in ("trait", "note"):
+                from HELPERS import persona_store
+                threading.Thread(target=persona_store.add_trait, args=(arg,), daemon=True).start()
+            elif name in ("download", "audio", "catchup"):
+                _start_tool(app, message, name, arg)
+        except Exception as e:
+            logger.warning(f"[AI] Action {name} failed: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Bot actions requested by the model
+# ---------------------------------------------------------------------------
+
+def _start_tool(app, message, name, arg):
+    threading.Thread(target=_tool_job, args=(app, message, name, arg), daemon=True,
+                     name=f"ai-tool-{name}").start()
+
+
+def _history_link_messages(app, chat_id, count):
+    with _lock:
+        items = [i for i in _history.get(chat_id, []) if i["links"] and i["id"]]
+    ids = [i["id"] for i in items][-count:]
+    if not ids:
+        return []
+    try:
+        msgs = app.get_messages(chat_id, ids)
+        msgs = msgs if isinstance(msgs, list) else [msgs]
+        return [m for m in msgs if m is not None and not getattr(m, "empty", False)]
+    except Exception as e:
+        logger.warning(f"[AI] Could not fetch link messages: {e}")
+        return []
+
+
+def _tool_job(app, message, name, arg):
+    from COMMANDS.catchup_cmd import _process_link_message, find_unanswered_links
+    chat_id = message.chat.id
+    if name == "audio":
+        url = (_URL_RE.search(arg or "") or _URL_RE.search(message.text or "") or [None])[0]
+        if not url:
+            return
+        from COMMANDS.other_handlers import audio_command_handler
+        from HELPERS.safe_messeger import fake_message
+        fake = fake_message(f"/audio {url}", chat_id, original_chat_id=chat_id,
+                            message_thread_id=getattr(message, "message_thread_id", None), original_message=message)
+        audio_command_handler(app, fake)
+        return
+
+    if name == "catchup":
+        count = max(1, min(int(re.sub(r"\D", "", arg or "") or _cfg("CATCHUP_DEFAULT", 20)), int(_cfg("CATCHUP_MAX", 200))))
+        targets = find_unanswered_links(app, chat_id, message.id, count)
+    else:  # download
+        last = re.match(r"last\s*(\d+)", (arg or "").strip(), re.IGNORECASE)
+        if last:
+            targets = _history_link_messages(app, chat_id, max(1, min(int(last.group(1)), 20)))
+        else:
+            url = (_URL_RE.search(arg or "") or [None])[0]
+            if not url:
+                return
+            target = copy.copy(message)
+            target.text = url
+            targets = [target]
+
+    if not targets:
+        return
+    with batch(app, message, len(targets) > 1):
+        for target in targets:
+            _process_link_message(app, target)
+
+
+# ---------------------------------------------------------------------------
+# Batches: one summary instead of a comment per video
+# ---------------------------------------------------------------------------
+
+@contextmanager
+def batch(app, message, active=True):
+    """While active, per-video comments are collected; at the end one summary may be posted."""
+    chat_id = message.chat.id
+    if not active:
+        yield
+        return
+    with _lock:
+        state = _batches.setdefault(chat_id, {"depth": 0, "metas": [], "message": message})
+        state["depth"] += 1
+    try:
+        yield
+    finally:
+        with _lock:
+            state["depth"] -= 1
+            done = state["depth"] <= 0
+            metas = state["metas"] if done else []
+            trigger = state["message"]
+            if done:
+                _batches.pop(chat_id, None)
+        if done and metas and ai_enabled() and _can_reply(chat_id, spontaneous=False):
+            _executor.submit(_summary_job, app, trigger, metas)
+
+
+def _summary_job(app, message, metas):
+    lines = [json.dumps({k: m.get(k) for k in ("title", "uploader", "tags", "top_comments") if m.get(k)},
+                        ensure_ascii=False)[:600] for m in metas[:20]]
+    task = (f"Ти щойно скинув у чат {len(metas)} відео. Ось їхні метадані:\n" + "\n".join(lines)
+            + "\n\nЯкщо хочеш, кинь один короткий загальний коментар до цієї пачки; якщо ні, відповідай -")
+    _respond(app, message, task)
+
+
+# ---------------------------------------------------------------------------
+# Incoming group messages
+# ---------------------------------------------------------------------------
+
+def _bot_id(app):
+    return getattr(getattr(app, "me", None), "id", None)
+
+
+def _is_addressed(app, message, text) -> bool:
+    bot_name = (_cfg("BOT_NAME", "") or "").lstrip("@").lower()
+    if bot_name and f"@{bot_name}" in (text or "").lower():
+        return True
+    persona = _persona_name().lower()
+    if persona and persona in (text or "").lower():
+        return True
+    reply = getattr(message, "reply_to_message", None)
+    sender = getattr(reply, "from_user", None) if reply else None
+    if sender is not None:
+        bot_id = _bot_id(app)
+        if getattr(sender, "is_self", False) or (bot_id and sender.id == bot_id):
+            return True
+    return False
+
+
+def observe_group_message(app, message, text=None, source="text"):
+    """
+    Every text (or transcribed voice) message in an allowed group goes through here before the
+    downloader: it is remembered for context and the bot answers when addressed or in a conversation.
+    """
+    chat_id = getattr(message.chat, "id", None)
+    text = (text if text is not None else (getattr(message, "text", None) or getattr(message, "caption", None) or "")).strip()
+    if not text or not _allowed_chat(chat_id):
+        return
+    label = "🎙 " + text if source == "voice" else text
+    _remember(chat_id, _author(message), label, message.id)
+    if not ai_enabled() or text.startswith("/"):
+        return
+
+    author = _author(message)
+    has_link = bool(_URL_RE.search(text))
+    from HELPERS.group_helpers import paused_until
+    pause = paused_until(chat_id)
+    if _is_addressed(app, message, text):
+        _open_conversation(chat_id)
+        if _can_reply(chat_id, spontaneous=False):
+            if pause is not None:
+                when = "поки не покличуть" if not pause else "до " + time.strftime("%H:%M", time.localtime(pause))
+                status = f" Ти зараз на перекурі ({when}) і посилання не качаєш; якщо кличуть назад до роботи, постав [[resume]]."
+            else:
+                status = " Посилання з повідомлення бот скачає сам; коментуй, якщо є що сказати." if has_link else ""
+            task = f"{author} звернувся до тебе (останнє повідомлення вище). Відповідай йому в стилі чату." + status
+            _executor.submit(_respond, app, message, task)
+        return
+    if pause is not None:
+        return  # on a smoke break: quiet unless addressed directly
+    if _in_conversation(chat_id):
+        if _can_reply(chat_id, spontaneous=False):
+            task = (f"Ви з чатом зараз розмовляєте. Останнє повідомлення від {author}."
+                    + (" У ньому посилання (бот скачає його сам); якщо розмова про нього, можеш прокоментувати." if has_link else "")
+                    + " Якщо воно тобі або є що вставити, відповідай; якщо ні, відповідай -")
+            _executor.submit(_respond, app, message, task)
+        return
+    # Outside a conversation: now and then decide on a reaction / sticker for a remarkable message
+    if not has_link and random.random() < float(_cfg("AI_REACT_PROBABILITY", 0.1) or 0):
+        task = (f"Глянь на останнє повідомлення від {author}. Якщо воно справді варте реакції, відповідай лише "
+                "маркером [[react емодзі]], [[sticker емодзі]] або [[gif]]; інакше відповідай -")
+        _executor.submit(_respond, app, message, task, True, True)
+
+
+def observe_media(app, message):
+    """Stickers and GIFs people send: remembered as context and as material the bot can reuse."""
+    chat_id = getattr(message.chat, "id", None)
+    if not _allowed_chat(chat_id):
+        return
+    sticker = getattr(message, "sticker", None)
+    animation = getattr(message, "animation", None)
+    _load_pools(chat_id)
+    with _lock:
+        if sticker is not None and getattr(sticker, "file_id", None):
+            pool = _stickers.setdefault(chat_id, deque(maxlen=int(_cfg("AI_STICKER_POOL", 60) or 60)))
+            if all(fid != sticker.file_id for fid, _ in pool):
+                pool.append((sticker.file_id, getattr(sticker, "emoji", "") or ""))
+        if animation is not None and getattr(animation, "file_id", None):
+            pool = _gifs.setdefault(chat_id, deque(maxlen=int(_cfg("AI_GIF_POOL", 40) or 40)))
+            if animation.file_id not in pool:
+                pool.append(animation.file_id)
+    _save_pools(chat_id)
+    if sticker is not None:
+        _remember(chat_id, _author(message), f"[стікер {getattr(sticker, 'emoji', '') or ''}]".strip(), message.id)
+    elif animation is not None:
+        _remember(chat_id, _author(message), "[гіфка]", message.id)
+    from HELPERS.group_helpers import paused_until
+    addressed = _is_addressed(app, message, getattr(message, "caption", "") or "")
+    if ai_enabled() and (addressed or (_in_conversation(chat_id) and paused_until(chat_id) is None)):
+        if _can_reply(chat_id, spontaneous=False):
+            task = (f"{_author(message)} кинув стікер/гіфку. Можеш відповісти текстом, реакцією або своїм "
+                    "[[sticker емодзі]]/[[gif]]; якщо нема що сказати, відповідай -")
+            _executor.submit(_respond, app, message, task)
+
+
+# ---------------------------------------------------------------------------
+# Comments on downloaded videos
+# ---------------------------------------------------------------------------
+
+_META_KEYS = ("title", "uploader", "channel", "uploader_id", "description", "tags", "categories",
+              "duration", "view_count", "like_count", "comment_count", "upload_date", "extractor_key",
+              "webpage_url", "track", "artist", "album")
+
+
+def _compact_metadata(info: dict) -> dict:
+    meta = {k: info.get(k) for k in _META_KEYS if info.get(k) not in (None, "", [], {})}
+    if isinstance(meta.get("description"), str):
+        meta["description"] = meta["description"][:800]
+    if isinstance(meta.get("tags"), list):
+        meta["tags"] = meta["tags"][:20]
+    comments = info.get("comments") or []
+    if isinstance(comments, list) and comments:
+        top = sorted((c for c in comments if isinstance(c, dict) and c.get("text")),
+                     key=lambda c: c.get("like_count") or 0, reverse=True)[:8]
+        meta["top_comments"] = [c["text"][:200] for c in top]
+    return meta
+
+
+def remember_video(message, info_dict):
+    """Store metadata of a video being sent in reply to `message` (called from the downloader)."""
+    try:
+        chat_id = message.chat.id
+        if not ai_enabled() or not _allowed_chat(chat_id) or not isinstance(info_dict, dict):
+            return
+        with _lock:
+            _pending_videos[(chat_id, message.id)] = _compact_metadata(info_dict)
+            if len(_pending_videos) > 50:
+                _pending_videos.pop(next(iter(_pending_videos)))
+    except Exception as e:
+        logger.debug(f"[AI] remember_video failed: {e}")
+
+
+def _comment_job(app, message, meta):
+    task = ("Ти щойно скинув у чат відео за посиланням від " + _author(message) + ". Ось його метадані (JSON):\n"
+            + json.dumps(meta, ensure_ascii=False)[:3000]
+            + "\n\nКинь одну коротку репліку до цього відео в стилі чату (не переказуй опис), можна реакцію чи стікер. "
+              "Якщо нічого не спадає на думку, відповідай -")
+    _respond(app, message, task)
+
+
+def after_video(func):
+    """Decorator for the downloader: after it returns, maybe comment (or add to the running batch)."""
+    @functools.wraps(func)
+    def wrapper(app, message, *args, **kwargs):
+        try:
+            return func(app, message, *args, **kwargs)
+        finally:
+            try:
+                chat_id = message.chat.id
+                with _lock:
+                    meta = _pending_videos.pop((chat_id, message.id), None)
+                    state = _batches.get(chat_id)
+                    if meta and state is not None:
+                        state["metas"].append(meta)
+                        meta = None
+                probability = float(_cfg("AI_COMMENT_PROBABILITY", 0.3) or 0)
+                if (meta and ai_enabled() and random.random() < probability
+                        and _can_reply(chat_id, spontaneous=True)):
+                    _executor.submit(_comment_job, app, message, meta)
+            except Exception as e:
+                logger.debug(f"[AI] after_video hook failed: {e}")
+    return wrapper

@@ -1,0 +1,168 @@
+# Running on Render (free plan)
+
+The bot can run on a free Render **web service** (512 MB RAM, 0.1 CPU, ephemeral disk).
+No `CONFIG/config.py` and no secret files are needed: when `CONFIG/config.py` is missing,
+`CONFIG/config_env.py` builds the configuration from environment variables.
+
+## Service settings
+
+- Runtime: Docker, `./Dockerfile`, leave **Docker Command empty** (the image runs `docker-entrypoint.sh`).
+- Or create it from `render.yaml` (Blueprint).
+
+## Environment variables
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `API_ID`, `API_HASH` | yes | from https://my.telegram.org |
+| `BOT_TOKEN` | yes | from @BotFather |
+| `BOT_NAME` | yes | bot username without `@` |
+| `OWNER_ID` | yes | your Telegram user id (admin). Several admins: `ADMIN_IDS=1,2` |
+| `LOG_GROUP` | yes | chat id used for all log channels |
+| `ALLOWED_GROUP` | for groups | comma-separated group ids the bot serves (supergroups start with `-100`) |
+| `LIGHT_MODE` | recommended | `1`: no dashboard, tiny health server on `$PORT`, keep-alive ping, low-memory limits, one download at a time |
+| `DEFAULT_LANGUAGE` | no | `en` (default), `uk`, `ru`, ... for chats that have not chosen a language with `/lang` |
+| `SUBSCRIBE_CHANNEL`, `SUBSCRIBE_CHANNEL_URL` | no | channel users must join to use the bot in private chat (defaults to `LOG_GROUP`) |
+| `MAX_CONCURRENT_DOWNLOADS` | no | `0` unlimited, `1` one by one (light mode default) |
+| `GROUP_AUTO_DOWNLOAD` | no | `1` (default): in groups send the video right away, without the quality menu |
+| `GROUP_DEFAULT_FORMAT` | no | yt-dlp format for automatic group downloads (default: up to 720p) |
+| `GROUP_IGNORE_UNSUPPORTED` | no | `1` (default): stay silent on links nothing can download |
+| `GROUP_PROGRESS_INTERVAL` | no | seconds between progress edits in groups (default `10`) |
+| `COMPACT_STATUS` | no | `1` (default): one status message per download, edited through all stages; in groups it is deleted when the file arrives |
+| `PROCESS_PENDING_UPDATES` | no | `1` (default): handle links sent while the bot was offline (works while the session file survives) |
+| `CATCHUP_DEFAULT`, `CATCHUP_MAX` | no | `/catchup` window: default `20`, maximum `200` messages |
+| `KEEPALIVE`, `KEEPALIVE_URL`, `KEEPALIVE_INTERVAL` | no | keep-alive ping; URL defaults to `RENDER_EXTERNAL_URL`, interval `300` s; `KEEPALIVE=0` disables |
+| `DASHBOARD_ENABLED` | no | `1` to also run the web dashboard in light mode (uses ~100 MB more RAM) |
+| `CFG_<NAME>` | no | override any `Config` attribute with a Python literal, e.g. `CFG_MAX_PLAYLIST_COUNT=20` |
+
+## Missed links: `/catchup`
+
+In an allowed group, a bot admin can send `/catchup` (or `/catchup 50`) to re-check the last messages
+for links that never got a video reply (for example, posted while the bot was offline or restarting)
+and download them one by one. Telegram does not let bots read chat history, so the bot fetches the
+messages by id right before the command. A thumbnail with quality buttons does not count as an answer.
+
+## Smoke break: `/pause`, `/resume`
+
+`/pause` stops downloading links in the group until `/resume`; `/pause 30`, `/pause 2h`, `/pause 1d` for a while.
+With the AI buddy you can also just say it in chat ("ДаунДі, іди покури", "вертайся до роботи"): it pauses or
+resumes itself and stays quiet on the break unless addressed directly. The pause survives restarts with `DATABASE_URL`.
+Explicit commands like `/catchup` still work during a break.
+
+## AI buddy in groups (optional)
+
+A chat member with a character, there for fun. It is off until you set a provider, a key and a model;
+there is no default provider. In allowed groups it:
+
+- sometimes (`AI_COMMENT_PROBABILITY`) drops a line about a video it just sent, using the title, uploader,
+  description, tags and top comments; after several downloads at once (`/catchup`, or "download the last 5"
+  in chat) it gives at most one summary instead of commenting on each video;
+- answers when someone mentions `@BotName` (or its `AI_PERSONA_NAME`) or replies to it, then keeps listening
+  for `AI_CONVERSATION_MINUTES` and joins in when it wants, links included;
+- shows "typing..." while the model writes;
+- reuses stickers and GIFs people sent in the chat, puts reactions on messages it finds remarkable;
+- runs bot actions on request ("слышь, закачай последние видео"): download a link, the last N links, audio
+  only, catch-up. The command list is not sent with every request: the model asks for it with `[[help]]`
+  first, so ordinary replies stay small;
+- grows its character slowly: when something in it really changes, it appends one line to its persona
+  (the Google Doc itself, see below); at most `AI_TRAITS_PER_DAY` (5) lines a day, never personal data;
+- can send a GIF found on GIPHY for a query (`GIPHY_API_KEY`) and make captioned memes from popular
+  Imgflip templates (`IMGFLIP_API_KEY`);
+- stays in character, also when asked whether it is a bot.
+
+| Variable | Meaning |
+|---|---|
+| `AI_PROVIDER` | `openai` (any OpenAI-compatible API) or `anthropic` |
+| `AI_API_KEY` | key for that provider |
+| `AI_MODEL` | model id as the provider spells it |
+| `AI_BASE_URL` | for OpenAI-compatible providers other than OpenAI: NVIDIA `https://integrate.api.nvidia.com/v1`, OpenRouter `https://openrouter.ai/api/v1`, Groq `https://api.groq.com/openai/v1`, local Ollama `http://host:11434/v1` |
+| `AI_TEMPERATURE` | `0.9`, OpenAI-compatible only |
+| `AI_EXTRA_BODY` | extra JSON for the request, e.g. a model's switch to turn thinking off |
+| `AI_EFFORT` | Anthropic only, for models that support it |
+| `AI_COMMENT_PROBABILITY` / `AI_COMMENT_COOLDOWN` | `0.3` / `120` s for unprompted video comments |
+| `AI_REACT_PROBABILITY` | `0.1`: chance to consider a reaction or sticker on an ordinary message |
+| `AI_CONVERSATION_MINUTES` | `5` |
+| `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
+| `AI_HISTORY_SIZE` | `40` recent messages as context and style |
+| `AI_PERSONA_NAME` | the name it calls itself and answers to |
+| `AI_PERSONA_DOC` | Google Docs URL or id of the persona (see "Persona in Google Docs") |
+| `AI_PERSONA_FILE` | character file when there is no Google Doc; also read from the Render secret file `ai_persona.txt` or the git-ignored `CONFIG/ai_persona.txt` |
+| `AI_PERSONA_REFRESH` | `300` s: how often edits in the document reach the bot |
+| `AI_TRAITS_PER_DAY` | `5`: how many lines a day it may add to its persona |
+| `GIPHY_API_KEY`, `GIPHY_RATING` | GIF search (developers.giphy.com, API key, not SDK); rating `g`/`pg`/`pg-13`/`r` (default `r`) |
+| `IMGFLIP_API_KEY` | captioned memes (imgflip.com/api, free account) |
+| `AI_ENABLED` | `0` switches it off without removing the key |
+
+Keep a character built from real chats out of git.
+
+### Persona in Google Docs
+
+One shared document you both edit; the bot reads it every `AI_PERSONA_REFRESH` seconds and appends
+new traits to it under "Як я змінююсь (дописую сам):".
+
+1. Create a Google Doc and paste the persona text. Put its URL into `AI_PERSONA_DOC`.
+2. To let the bot write into it: in Google Cloud Console create a project, enable **Google Docs API**,
+   create a **service account**, add a **JSON key**. Share the document with the service account
+   e-mail as **Editor**. Give the key to Render as a Secret File `google_service_account.json`
+   (or the JSON text in `GOOGLE_SERVICE_ACCOUNT_JSON`).
+3. Without a service account the document may be shared "anyone with the link: viewer": the bot then
+   only reads it, and new traits are kept in MongoDB and added to the prompt.
+`<think>...</think>` blocks that some open models print are removed. Nothing is stored except the RAM history
+and the self-notes; what the provider does with requests is set by its own terms.
+
+### Voice messages
+
+Voice messages and video notes are turned into text with any OpenAI-compatible `/audio/transcriptions` API
+(Groq Whisper, OpenAI, a local whisper server). The bot replies with the text, and the AI buddy reads it
+as if it was typed.
+
+| Variable | Meaning |
+|---|---|
+| `STT_BASE_URL` | e.g. `https://api.groq.com/openai/v1` |
+| `STT_API_KEY` | key for that service |
+| `STT_MODEL` | e.g. `whisper-large-v3-turbo` |
+| `STT_LANGUAGE` | optional hint, e.g. `uk` |
+| `STT_REPLY` | `1`: reply with the text; `0`: only feed it to the AI buddy |
+| `STT_MAX_SECONDS` | `600`: longer voices are skipped |
+
+## Persistent state (MongoDB)
+
+With `DATABASE_URL` (MongoDB, e.g. the free Atlas M0) the bot keeps across restarts:
+
+- chat settings in `users/<chat>/` (language, format, keyboard, subtitles, args, ...) and the video cache `dump.json`:
+  restored before start, saved every `STATE_SYNC_INTERVAL` (300) seconds and on shutdown; cookies are never stored;
+- the AI buddy's sticker and GIF pools, and its persona traits when there is no writable Google Doc.
+
+Database name: `MONGO_DB` (default `tg_ytdlp_bot`).
+
+## Local machine + Render failover
+
+Run the bot at home as the main instance and keep Render as a standby that takes over only when the
+home machine is down. Only one of them is connected to Telegram at a time (a lease in MongoDB), so
+links are never handled twice.
+
+| Variable | Home machine | Render |
+|---|---|---|
+| `BOT_ROLE` | `primary` | `standby` |
+| `INSTANCE_NAME` | e.g. `home-pc` | e.g. `render` |
+| `DATABASE_URL` | the same MongoDB | the same MongoDB |
+
+- The primary takes over whenever it is up; the standby waits until the primary has not been seen for
+  `LEADER_TTL` (45) seconds and hands back as soon as it returns. Heartbeat every `LEADER_BEAT` (15) s.
+  A switch takes about 15-60 s; links sent in that gap can be fetched with `/catchup`.
+- Settings, the video cache, sticker pools and the pause state are shared through MongoDB; the instance
+  that takes over loads the latest copy (synced every `STATE_SYNC_INTERVAL` seconds and on hand-over).
+  The standby never writes its own stale copy.
+- Home machine (Windows: Docker Desktop): copy `.env.local.example` to `.env.local`, fill it in, then
+  `docker compose -f docker-compose.local.yml up -d --build`. It restarts with Docker.
+  Without Docker: Python 3.10+, `ffmpeg` in PATH, `pip install -r requirements.txt`, set the same
+  variables, `python magic.py`.
+- Render keeps `LIGHT_MODE=1` (health port and keep-alive), so the standby stays awake to take over.
+- Without `BOT_ROLE` failover is off and the bot just runs.
+
+## Limits on the free plan
+
+- The instance sleeps after 15 minutes without inbound HTTP; the keep-alive ping prevents it.
+  750 free hours per month cover one service running 24/7.
+- The disk is ephemeral: without `DATABASE_URL` user settings and the cache reset on every restart or deploy
+  (cookies always do). Use `DEFAULT_LANGUAGE` for the language you want after a restart.
+- YouTube often blocks datacenter IPs ("Sign in to confirm you're not a bot"); Instagram and TikTok work better.

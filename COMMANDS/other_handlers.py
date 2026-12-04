@@ -30,7 +30,8 @@ app = get_app()
 # Keep only the callback handler for help close button
 @app.on_callback_query(filters.regex(r"^help_msg\|"))
 def help_msg_callback(app, callback_query):
-    messages = safe_get_messages(None)
+    user_id = callback_query.message.chat.id if callback_query.message else callback_query.from_user.id
+    messages = safe_get_messages(user_id)
     data = callback_query.data.split("|")[1]
     if data == "close":
         try:

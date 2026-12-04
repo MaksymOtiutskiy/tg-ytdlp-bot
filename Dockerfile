@@ -1,6 +1,6 @@
 FROM python:3.10-slim
 
-ARG TZ=Europe/Moscow
+ARG TZ=Europe/Kyiv
 ENV TZ="$TZ"
 
 # System dependencies:

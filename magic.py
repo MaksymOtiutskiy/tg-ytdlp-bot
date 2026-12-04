@@ -100,7 +100,9 @@ app = Client(
     "magic",
     api_id=Config.API_ID,
     api_hash=Config.API_HASH,
-    bot_token=Config.BOT_TOKEN
+    bot_token=Config.BOT_TOKEN,
+    # Handle links sent while the bot was offline instead of dropping them
+    skip_updates=not getattr(Config, "PROCESS_PENDING_UPDATES", True),
 )
 
 # Set global app instance BEFORE importing handlers
@@ -221,15 +223,45 @@ if _allowed_groups:
     app.on_message(filters.group & filters.command("args"))(_wrap_group(lambda a, m: args_cmd.args_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command("list"))(_wrap_group(lambda a, m: list_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command("cookies_from_browser"))(_wrap_group(lambda a, m: cookies_from_browser(a, m) if _is_allowed_group(m) else None))
+    # /catchup [N]: re-check recent messages for links the bot missed (admins only)
+    from COMMANDS.catchup_cmd import catchup_command
+    app.on_message(filters.group & filters.command("catchup"))(_wrap_group(lambda a, m: catchup_command(a, m) if _is_allowed_group(m) else None))
+    # /pause [30|2h|1d] and /resume: stop / restart downloading links in the group ("smoke break")
+    from HELPERS.group_helpers import pause_command
+    app.on_message(filters.group & filters.command(["pause", "resume"]))(_wrap_group(lambda a, m: pause_command(a, m) if _is_allowed_group(m) else None))
 
     # Text/url handler in allowed groups (topic-aware)
     # Text/url handler in allowed groups (topic-aware) including mentions
     def _guarded_text(a, m):
         if _is_allowed_group(m):
+            # AI buddy: remember the message for context and chat when addressed
+            try:
+                from HELPERS.ai_buddy import observe_group_message
+                observe_group_message(a, m)
+            except Exception as _ai_e:
+                from HELPERS.logger import logger as _ai_logger
+                _ai_logger.warning(f"[AI] observe failed: {_ai_e}")
             return url_distractor(a, m)
         # If not allowed, do nothing (deny service silently)
         return None
     app.on_message(filters.group & filters.text)(_wrap_group(_guarded_text))
+
+    # AI buddy / voice: observe stickers, GIFs and voice messages in a separate handler group,
+    # so they never take updates away from the downloader handlers above
+    def _ai_media(a, m):
+        if not _is_allowed_group(m):
+            return
+        try:
+            if getattr(m, "voice", None) or getattr(m, "video_note", None):
+                from HELPERS.voice_stt import handle_voice
+                handle_voice(a, m)
+            else:
+                from HELPERS.ai_buddy import observe_media
+                observe_media(a, m)
+        except Exception as _media_e:
+            from HELPERS.logger import logger as _media_logger
+            _media_logger.warning(f"[AI] media observe failed: {_media_e}")
+    app.on_message(filters.group & (filters.sticker | filters.animation | filters.voice | filters.video_note), group=7)(_ai_media)
 
     # Map basic commands to url_distractor to mimic private behavior
     for _cmd in ("start", "help", "keyboard", "clean", "search", "usage", "check_cookie", "save_as_cookie"):
@@ -371,6 +403,13 @@ def cleanup_on_exit():
         except Exception as e:
             print(f"⚠️ Error closing HTTP sessions: {e}")
         
+        # Save settings and video cache to MongoDB before the container goes away
+        try:
+            from HELPERS.state_store import sync as _state_sync
+            _state_sync()
+        except Exception as e:
+            print(f"⚠️ Error saving state: {e}")
+
         # Close Firebase connections
         from DATABASE.cache_db import close_all_firebase_connections
         close_all_firebase_connections()
@@ -400,12 +439,50 @@ def signal_handler(sig, frame):
 signal.signal(signal.SIGINT, signal_handler)
 signal.signal(signal.SIGTERM, signal_handler)
 
+def _become_leader_state():
+    """Failover: fresh settings and video cache from the database before taking over."""
+    from HELPERS import state_store
+    state_store.set_writer(True)
+    if state_store.restore():
+        try:
+            from DATABASE.cache_db import load_firebase_cache
+            load_firebase_cache()
+        except Exception as e:
+            print(f"⚠️ Cache reload after takeover failed: {e}")
+
+
 if __name__ == "__main__":
-    app.start()
-    start_channel_guard(app)
-    idle()
+    from HELPERS import leader, state_store
     try:
-        app.loop.run_until_complete(stop_channel_guard())
-    except Exception:
-        pass
-    app.stop()
+        state_store.start_sync_loop()
+    except Exception as e:
+        print(f"⚠️ State sync not started: {e}")
+
+    if not leader.enabled():
+        app.start()
+        start_channel_guard(app)
+        idle()
+        try:
+            app.loop.run_until_complete(stop_channel_guard())
+        except Exception:
+            pass
+        app.stop()
+    else:
+        # Failover mode (BOT_ROLE=primary|standby): connect to Telegram only while holding the lease
+        while True:
+            state_store.set_writer(False)
+            leader.wait_until_leader()
+            _become_leader_state()
+            app.start()
+            start_channel_guard(app)
+            print(f"✅ Running as {leader.role()} leader ({leader.INSTANCE})")
+            leader.wait_until_lost()
+            state_store.sync()
+            state_store.set_writer(False)
+            try:
+                app.loop.run_until_complete(stop_channel_guard())
+            except Exception:
+                pass
+            app.stop()
+            leader.release()
+            print("⏸ Handed over, back to standby")

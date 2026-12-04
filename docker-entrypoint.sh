@@ -1,6 +1,54 @@
 #!/bin/bash
 set -e
 
+cd /app
+
+# Restore saved settings and video cache from MongoDB (DATABASE_URL), if configured
+python -m HELPERS.state_store restore || echo "[state] restore skipped"
+
+# ---------------------------------------------------------------------------
+# Light mode (LIGHT_MODE=1), for small hosts such as Render free (512 MB RAM):
+#   - no web dashboard: a tiny HTTP server only keeps $PORT open
+#   - optional keep-alive ping of the public URL, so the free instance
+#     does not sleep after 15 minutes without inbound HTTP
+#   - LOW_MEMORY=1 is implied (small limits, one download at a time)
+# Settings come from environment variables (see CONFIG/config_env.py)
+# when CONFIG/config.py is not present.
+# ---------------------------------------------------------------------------
+if [ "${LIGHT_MODE:-0}" = "1" ] || [ "${LIGHT_MODE:-0}" = "true" ]; then
+    export LOW_MEMORY="${LOW_MEMORY:-1}"
+    export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+    export PYTHONUNBUFFERED=1
+
+    PORT="${PORT:-10000}"
+    mkdir -p /tmp/health && echo ok > /tmp/health/index.html
+    python -m http.server "$PORT" --bind 0.0.0.0 --directory /tmp/health >/dev/null 2>&1 &
+    echo "[light] health endpoint listening on port $PORT"
+
+    KEEPALIVE_URL="${KEEPALIVE_URL:-$RENDER_EXTERNAL_URL}"
+    KEEPALIVE_INTERVAL="${KEEPALIVE_INTERVAL:-300}"
+    if [ -n "$KEEPALIVE_URL" ] && [ "${KEEPALIVE:-1}" != "0" ]; then
+        (
+            sleep 60
+            while true; do
+                python -c "import sys, urllib.request
+try: urllib.request.urlopen(sys.argv[1], timeout=30)
+except Exception: pass" "$KEEPALIVE_URL/" >/dev/null 2>&1 || true
+                # Drop leftover media older than 2 hours (small ephemeral disk)
+                find /app/users -type f \( -name '*.mp4' -o -name '*.mkv' -o -name '*.webm' -o -name '*.part' \
+                    -o -name '*.mp3' -o -name '*.m4a' -o -name '*.ytdl' \) -mmin +120 -delete 2>/dev/null || true
+                sleep "$KEEPALIVE_INTERVAL"
+            done
+        ) &
+        echo "[light] keep-alive ping every ${KEEPALIVE_INTERVAL}s to $KEEPALIVE_URL"
+    fi
+
+    if [ "${DASHBOARD_ENABLED:-0}" != "1" ]; then
+        echo "Starting Telegram bot (light mode, no dashboard)..."
+        exec python magic.py
+    fi
+fi
+
 # Cleanup handler for termination signals
 cleanup() {
     echo "Termination signal received, stopping processes..."

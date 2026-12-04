@@ -1046,6 +1046,18 @@ def url_distractor(app, message):
     # Use updated message.text if it was changed
     final_text = message.text if hasattr(message, 'text') and message.text else text
     if ("https://" in final_text) or ("http://" in final_text):
+        # Groups: stay silent on links nothing can download (speedtest, news sites, ...)
+        try:
+            from HELPERS.group_helpers import should_ignore_in_group, is_group_paused
+            # Group on a "smoke break" (/pause or asked in chat): links are not downloaded
+            if is_group_paused(user_id):
+                logger.info(f"[PAUSE] chat {user_id} is paused, link ignored")
+                return
+            _group_url = extract_url_range_tags(final_text)[0]
+            if _group_url and should_ignore_in_group(user_id, _group_url):
+                return
+        except Exception as _group_e:
+            logger.warning(f"[GROUP] Supported-link check failed: {_group_e}")
         if not is_user_blocked(message):
             # Check rate limit before processing URL
             from HELPERS.rate_limiter import check_rate_limit
@@ -1314,6 +1326,13 @@ def lang_callback(app, callback_query):
     try:
         data = callback_query.data
         user_id = callback_query.from_user.id
+        # In groups the language belongs to the whole chat (messages are looked up by chat id)
+        try:
+            chat_id = callback_query.message.chat.id
+            if chat_id and int(chat_id) < 0:
+                user_id = chat_id
+        except Exception:
+            pass
         logger.info(f"Language callback triggered: {data} for user {user_id}")
         
         if data.startswith('lang_select_'):

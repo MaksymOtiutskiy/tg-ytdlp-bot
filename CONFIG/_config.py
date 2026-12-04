@@ -232,6 +232,59 @@ class Config(object):
     RATE_LIMIT_PER_HOUR = LimitsConfig.RATE_LIMIT_PER_HOUR
     RATE_LIMIT_PER_DAY = LimitsConfig.RATE_LIMIT_PER_DAY
     #######################################################
+    # Group chats and resource usage
+    # Default UI language for chats that have not chosen one (en, uk, ru, ...)
+    DEFAULT_LANGUAGE = "en"
+    # In groups, download right away instead of showing the quality menu
+    # (the menu is still available in private chat and via /format)
+    GROUP_AUTO_DOWNLOAD = True
+    # yt-dlp format used for automatic group downloads (None = up to 720p)
+    GROUP_DEFAULT_FORMAT = None
+    # In groups, silently ignore links that no downloader supports
+    GROUP_IGNORE_UNSUPPORTED = True
+    # Minimum seconds between progress message edits in groups (Telegram flood limits)
+    GROUP_PROGRESS_INTERVAL = 10
+    # How many downloads may run at the same time (0 = unlimited, 1 = one by one)
+    MAX_CONCURRENT_DOWNLOADS = 0
+    # One status message per download, edited through all stages instead of sending new ones
+    # (in groups it is deleted when the video arrives; no pinning)
+    COMPACT_STATUS = True
+    # Process updates that arrived while the bot was offline (needs the session file to survive restarts)
+    PROCESS_PENDING_UPDATES = True
+    # /catchup: default and maximum number of recent group messages to re-check for links
+    CATCHUP_DEFAULT = 20
+    CATCHUP_MAX = 200
+    #######################################################
+    # AI buddy in groups - a chat member with a character, for fun.
+    # Off until the owner sets provider, key and model. Any OpenAI-compatible API
+    # (OpenAI, NVIDIA, OpenRouter, Groq, Ollama...) or Anthropic.
+    AI_ENABLED = True
+    AI_PROVIDER = None                # "openai" (any OpenAI-compatible) | "anthropic"
+    AI_API_KEY = None                 # key for that provider (better: environment variable)
+    AI_BASE_URL = None                # e.g. https://integrate.api.nvidia.com/v1
+    AI_MODEL = None                   # model id as the provider spells it
+    AI_TEMPERATURE = 0.9              # OpenAI-compatible APIs only
+    AI_EXTRA_BODY = None              # extra JSON fields for the OpenAI-compatible request
+    AI_EFFORT = None                  # Anthropic only: low | medium | high (models that support it)
+    AI_MAX_TOKENS = 2000
+    AI_COMMENT_PROBABILITY = 0.3      # chance to comment on a video it sent (0..1)
+    AI_COMMENT_COOLDOWN = 120         # seconds between unprompted video comments in a chat
+    AI_REACT_PROBABILITY = 0.1        # chance to consider a reaction/sticker on an ordinary message
+    AI_CONVERSATION_MINUTES = 5       # after a mention, keep listening to the chat this long
+    AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit
+    AI_HISTORY_SIZE = 40              # recent chat messages given as context/style
+    AI_TOOL_STEPS = 2                 # model calls per answer when it asks for the command list
+    AI_NOTES_MAX = 30                 # self-notes the persona keeps about its own character
+    AI_PERSONA_NAME = None            # name it calls itself and answers to
+    AI_PERSONA_FILE = None            # character file (also /etc/secrets/ai_persona.txt, CONFIG/ai_persona.txt)
+    AI_EXTRA_PROMPT = ""              # extra notes about the chat
+    # Voice messages -> text (any OpenAI-compatible /audio/transcriptions API, e.g. Groq Whisper)
+    STT_BASE_URL = None               # e.g. https://api.groq.com/openai/v1
+    STT_API_KEY = None
+    STT_MODEL = None                  # e.g. whisper-large-v3-turbo
+    STT_LANGUAGE = None               # optional hint, e.g. "uk"
+    STT_REPLY = True                  # reply to a voice message with its text
+    #######################################################
     # Dashboard configuration
     DASHBOARD_PORT = 5555
     DASHBOARD_USERNAME = "admin"

@@ -9,6 +9,7 @@ from pyrogram import filters
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, ReplyParameters, InputMediaPhoto, InputMediaVideo, InputPaidMediaPhoto, InputPaidMediaVideo
 from pyrogram import enums
 from pyrogram.errors import FloodWait
+from HELPERS.group_helpers import queued, progress_interval, compact_status
 from HELPERS.logger import send_to_logger, logger, get_log_channel, log_error_to_channel
 from CONFIG.logger_msg import LoggerMsg
 from CONFIG.messages import Messages, safe_get_messages
@@ -769,6 +770,7 @@ def get_reply_message_id(message):
         return message.id
 
 @background_handler(label="image_command")
+@queued
 def image_command(app, message):
     messages = safe_get_messages(message.chat.id)
     """Handle /img command for downloading images"""
@@ -951,7 +953,8 @@ def image_command(app, message):
     logger.info(f"[IMG STATUS] Status message sent, ID={status_msg.id if status_msg else 'None'}")
     # Pin the status message for visibility
     try:
-        app.pin_chat_message(user_id, status_msg.id, disable_notification=True)
+        if not compact_status():
+            app.pin_chat_message(user_id, status_msg.id, disable_notification=True)
     except Exception:
         pass
 

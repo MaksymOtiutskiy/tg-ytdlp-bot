@@ -1,0 +1,12 @@
+# Home machine (primary) for the failover setup, see docs/RENDER.md -> "Local machine + Render failover".
+#   copy .env.local.example to .env.local and fill it in, then:
+#   docker compose -f docker-compose.local.yml up -d --build
+services:
+  bot:
+    build: .
+    env_file: .env.local
+    restart: unless-stopped
+    # Optional: service account key for writing the persona Google Doc.
+    # Put the file next to this one and uncomment (a missing file would be created as a folder).
+    # volumes:
+    #   - ./google_service_account.json:/etc/secrets/google_service_account.json:ro

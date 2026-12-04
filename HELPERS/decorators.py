@@ -102,6 +102,13 @@ def reply_with_keyboard(func):
         elif len(args) > 1 and hasattr(args[1], 'chat'):
             user_id = getattr(args[1].chat, 'id', None)
         
+        # Never post the reply-keyboard service message in groups: it spams the chat
+        try:
+            if user_id and int(user_id) < 0:
+                user_id = None
+        except (TypeError, ValueError):
+            pass
+
         if user_id:
             # Check if keyboard is enabled for this user
             user_dir = f'./users/{user_id}'

@@ -9,6 +9,7 @@ from CONFIG.limits import LimitsConfig
 from CONFIG.messages import Messages, safe_get_messages
 from HELPERS.app_instance import get_app
 from HELPERS.logger import logger
+from HELPERS.group_helpers import progress_interval
 from HELPERS.safe_messeger import safe_edit_message_text
 from HELPERS.filesystem_hlp import create_directory, cleanup_user_temp_files
 
@@ -125,11 +126,7 @@ def start_hourglass_animation(user_id, hourglass_msg_id, stop_anim):
                 minutes_passed = int(elapsed // 60)
                 
                 # Adaptive animation interval (linear slow-down every 5 minutes)
-                if minutes_passed and minutes_passed >= 60:
-                    interval = 90.0  # After 1 hour, update once per 90 seconds
-                else:
-                    # 0-4 min: 3s, 5-9: 4s, 10-14: 5s, ... up to 55-59: 14s
-                    interval = 3.0 + max(0, minutes_passed // 5)
+                interval = progress_interval(user_id, minutes_passed)
                 
                 if current_time - last_update < interval:
                     time.sleep(1.0)
@@ -203,10 +200,7 @@ def start_cycle_progress(user_id, proc_msg_id, current_total_process, user_dir_n
                 minutes_passed = int(elapsed // 60)
                 
                 # Adaptive update interval (linear; after 1h fixed 90s)
-                if minutes_passed and minutes_passed >= 60:
-                    interval = 90.0
-                else:
-                    interval = 3.0 + max(0, minutes_passed // 5)
+                interval = progress_interval(user_id, minutes_passed)
                 
                 if current_time - last_update < interval:
                     time.sleep(1.0)

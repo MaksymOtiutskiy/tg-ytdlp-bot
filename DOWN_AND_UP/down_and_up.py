@@ -3,6 +3,8 @@
 # Download_and_up function
 # ########################################
 
+from HELPERS.ai_buddy import after_video, remember_video
+from HELPERS.group_helpers import queued, progress_interval, compact_status, edit_status_or_send, finish_status
 from HELPERS.logger import send_to_all  # Imported at the very top to guarantee visibility
 import os
 import glob
@@ -66,7 +68,7 @@ def _handle_quality_key_error(e: Exception, split_msg_ids: list, is_playlist: bo
     if (successful_uploads == len(indices_to_download)) or (split_msg_ids and not is_playlist):
         logger.info(f"Upload complete condition met after quality_key error, replacing status message")
         success_msg = f"<b>{safe_get_messages(user_id).DOWN_UP_UPLOAD_COMPLETE_MSG}</b> - {video_count} {safe_get_messages(user_id).DOWN_UP_FILES_UPLOADED_MSG}.\n{safe_get_messages(user_id).CREDITS_MSG}"
-        safe_edit_message_text(user_id, proc_msg_id, success_msg)
+        finish_status(user_id, proc_msg_id, success_msg)
         send_to_logger(message, success_msg)
         try:
             from COMMANDS.subtitles_cmd import clear_subs_cache_for
@@ -156,6 +158,8 @@ def determine_need_subs(subs_enabled, found_type, user_id):
     return need_subs
 
 #@reply_with_keyboard
+@after_video
+@queued
 def down_and_up(app, message, url, playlist_name, video_count, video_start_with, tags_text, force_no_title=False, format_override=None, quality_key=None, cookies_already_checked=False, use_proxy=False, cached_video_info=None, clear_subs_cache_on_start=True):
     # Reset the checked cookie-source cache for a new download task
     user_id = message.chat.id
@@ -467,7 +471,8 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                             if thread_id:
                                 forward_kwargs['message_thread_id'] = thread_id
                         app.forward_messages(**forward_kwargs)
-                        app.send_message(user_id, safe_get_messages(user_id).VIDEO_SENT_FROM_CACHE_MSG, reply_parameters=ReplyParameters(message_id=message.id))
+                        if not compact_status():
+                            app.send_message(user_id, safe_get_messages(user_id).VIDEO_SENT_FROM_CACHE_MSG, reply_parameters=ReplyParameters(message_id=message.id))
                         send_to_logger(message, LoggerMsg.VIDEO_SENT_FROM_CACHE.format(quality=safe_quality_key, user_id=user_id))
                         return
                     except Exception as e:
@@ -524,12 +529,13 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                 text=safe_get_messages(user_id).DOWNLOAD_STARTED_MSG,
                 parse_mode=enums.ParseMode.HTML
             )
-            try:
-                from HELPERS.safe_messeger import schedule_delete_message
-                download_started_msg_id = proc_msg.id
-                schedule_delete_message(user_id, download_started_msg_id, delete_after_seconds=5)
-            except Exception:
-                pass
+            if not compact_status():
+                try:
+                    from HELPERS.safe_messeger import schedule_delete_message
+                    download_started_msg_id = proc_msg.id
+                    schedule_delete_message(user_id, download_started_msg_id, delete_after_seconds=5)
+                except Exception:
+                    pass
             # If you managed to replace, then there is no flood error
             if os.path.exists(flood_time_file):
                 os.remove(flood_time_file)
@@ -548,12 +554,16 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
             return
 
         # If there is no flood error, send a normal message
-        proc_msg = app.send_message(user_id, safe_get_messages(user_id).PROCESSING_MSG, reply_parameters=ReplyParameters(message_id=message.id))
-        # Pin proc/status message for visibility
-        try:
-            app.pin_chat_message(user_id, proc_msg.id, disable_notification=True)
-        except Exception:
-            pass
+        if compact_status():
+            # Compact mode: keep using the one status message instead of sending new ones
+            proc_msg = edit_status_or_send(app, user_id, proc_msg, safe_get_messages(user_id).PROCESSING_MSG, message)
+        else:
+            proc_msg = app.send_message(user_id, safe_get_messages(user_id).PROCESSING_MSG, reply_parameters=ReplyParameters(message_id=message.id))
+            # Pin proc/status message for visibility
+            try:
+                app.pin_chat_message(user_id, proc_msg.id, disable_notification=True)
+            except Exception:
+                pass
         proc_msg_id = proc_msg.id
         error_message = ""
         status_msg = None
@@ -722,19 +732,28 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                         {'format': 'best', 'prefer_ffmpeg': False, 'extract_flat': False}
                     ]
 
-        status_msg = safe_send_message(user_id, safe_get_messages(user_id).VIDEO_PROCESSING_MSG, message=message)
-        hourglass_msg = safe_send_message(user_id, safe_get_messages(user_id).PLEASE_WAIT_MSG, message=message)
-        try:
-            from HELPERS.safe_messeger import schedule_delete_message
-            if status_msg and hasattr(status_msg, 'id'):
-                schedule_delete_message(user_id, status_msg.id, delete_after_seconds=5)
-        except Exception:
-            pass
-        # We save ID status messages
-        status_msg_id = status_msg.id
-        hourglass_msg_id = hourglass_msg.id
+        if compact_status() and proc_msg is not None:
+            # Compact mode: show the stage in the existing status message, no extra
+            # "processing" and hourglass messages (progress updates edit proc_msg anyway)
+            edit_status_or_send(app, user_id, proc_msg, safe_get_messages(user_id).VIDEO_PROCESSING_MSG, message)
+            status_msg = None
+            status_msg_id = None
+            hourglass_msg = None
+            hourglass_msg_id = None
+        else:
+            status_msg = safe_send_message(user_id, safe_get_messages(user_id).VIDEO_PROCESSING_MSG, message=message)
+            hourglass_msg = safe_send_message(user_id, safe_get_messages(user_id).PLEASE_WAIT_MSG, message=message)
+            try:
+                from HELPERS.safe_messeger import schedule_delete_message
+                if status_msg and hasattr(status_msg, 'id'):
+                    schedule_delete_message(user_id, status_msg.id, delete_after_seconds=5)
+            except Exception:
+                pass
+            # We save ID status messages
+            status_msg_id = status_msg.id
+            hourglass_msg_id = hourglass_msg.id
 
-        anim_thread = start_hourglass_animation(user_id, hourglass_msg_id, stop_anim)
+            anim_thread = start_hourglass_animation(user_id, hourglass_msg_id, stop_anim)
 
         # Get info_dict to estimate the size of the selected quality
         try:
@@ -793,7 +812,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
         # Checking the limit
         #from _config import Config
         BYTES_IN_GIB = 1024 ** 3
-        max_size_gb = getattr(Config, 'MAX_FILE_SIZE', 10)
+        max_size_gb = getattr(Config, 'MAX_FILE_SIZE_GB', getattr(Config, 'MAX_FILE_SIZE', 8))
         max_size_bytes = int(max_size_gb * BYTES_IN_GIB)
         # Get the file size
         if selected_format is None:
@@ -908,11 +927,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
             minutes_passed = int(elapsed // 60)
             
             # Adaptive throttle: linear slow-down; after 1h fixed 90s
-            if minutes_passed and minutes_passed >= 60:
-                interval = 90.0
-            else:
-                # 0-4 min: 3s, 5-9: 4s, ..., 55-59: 14s
-                interval = 3.0 + max(0, minutes_passed // 5)
+            interval = progress_interval(user_id, minutes_passed)
             
             if current_time - last_update < interval:
                 return
@@ -2114,6 +2129,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                 break
 
             successful_uploads += 1
+            remember_video(message, info_dict)  # AI buddy may comment on it later
 
             video_id = info_dict.get("id", None)
             # Get original title for caption (saved before sanitization in match_filter)
@@ -2691,7 +2707,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                             actual_video_count = len(split_msg_ids)
                             success_msg = f"<b>{safe_get_messages(user_id).DOWN_UP_UPLOAD_COMPLETE_MSG}</b> - {actual_video_count} {safe_get_messages(user_id).DOWN_UP_FILES_UPLOADED_MSG}.\n{safe_get_messages(user_id).CREDITS_MSG}"
                             logger.info(f"PREVENTIVE FIX: sending final success message for split video: {success_msg}")
-                            safe_edit_message_text(user_id, proc_msg_id, success_msg)
+                            finish_status(user_id, proc_msg_id, success_msg)
                             send_to_logger(message, safe_get_messages(user_id).VIDEO_UPLOAD_COMPLETED_SPLITTING_LOG_MSG)
                             break
                         if is_playlist:
@@ -2758,7 +2774,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                 actual_video_count = len(split_msg_ids) if split_msg_ids else video_count
                 success_msg = f"<b>{safe_get_messages(user_id).DOWN_UP_UPLOAD_COMPLETE_MSG}</b> - {actual_video_count} {safe_get_messages(user_id).DOWN_UP_FILES_UPLOADED_MSG}.\n{safe_get_messages(user_id).CREDITS_MSG}"
                 logger.info(f"down_and_up: sending final success message for split video: {success_msg}")
-                safe_edit_message_text(user_id, proc_msg_id, success_msg)
+                finish_status(user_id, proc_msg_id, success_msg)
                 send_to_logger(message, safe_get_messages(user_id).VIDEO_UPLOAD_COMPLETED_SPLITTING_LOG_MSG)
                 
             else:
@@ -3169,7 +3185,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                                     actual_video_count = len(split_msg_ids)
                                     success_msg = f"<b>{safe_get_messages(user_id).DOWN_UP_UPLOAD_COMPLETE_MSG}</b> - {actual_video_count} {safe_get_messages(user_id).DOWN_UP_FILES_UPLOADED_MSG}.\n{safe_get_messages(user_id).CREDITS_MSG}"
                                     logger.info(f"PREVENTIVE FIX: sending final success message for split video: {success_msg}")
-                                    safe_edit_message_text(user_id, proc_msg_id, success_msg)
+                                    finish_status(user_id, proc_msg_id, success_msg)
                                     send_to_logger(message, safe_get_messages(user_id).VIDEO_UPLOAD_COMPLETED_SPLITTING_LOG_MSG)
                 
                             else:
@@ -3294,7 +3310,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                                         actual_video_count = len(split_msg_ids)
                                         success_msg = f"<b>{safe_get_messages(user_id).DOWN_UP_UPLOAD_COMPLETE_MSG}</b> - {actual_video_count} {safe_get_messages(user_id).DOWN_UP_FILES_UPLOADED_MSG}.\n{safe_get_messages(user_id).CREDITS_MSG}"
                                         logger.info(f"PREVENTIVE FIX: sending final success message for split video: {success_msg}")
-                                        safe_edit_message_text(user_id, proc_msg_id, success_msg)
+                                        finish_status(user_id, proc_msg_id, success_msg)
                                         send_to_logger(message, safe_get_messages(user_id).VIDEO_UPLOAD_COMPLETED_SPLITTING_LOG_MSG)
                 # end-of-task subs cache clearing handled in unified success branches below
                                 else:
@@ -3316,7 +3332,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                         continue
         if successful_uploads == len(indices_to_download):
             success_msg = f"<b>{safe_get_messages(user_id).DOWN_UP_UPLOAD_COMPLETE_MSG}</b> - {video_count} {safe_get_messages(user_id).DOWN_UP_FILES_UPLOADED_MSG}.\n{safe_get_messages(user_id).CREDITS_MSG}"
-            safe_edit_message_text(user_id, proc_msg_id, success_msg)
+            finish_status(user_id, proc_msg_id, success_msg)
             send_to_logger(message, success_msg)
             try:
                 from COMMANDS.subtitles_cmd import clear_subs_cache_for
@@ -3359,7 +3375,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                 actual_video_count = len(split_msg_ids)
                 success_msg = f"<b>{safe_get_messages(user_id).DOWN_UP_UPLOAD_COMPLETE_MSG}</b> - {actual_video_count} {safe_get_messages(user_id).DOWN_UP_FILES_UPLOADED_MSG}.\n{safe_get_messages(user_id).CREDITS_MSG}"
                 logger.info(f"HARD FIX: sending final success message for split video: {success_msg}")
-                safe_edit_message_text(user_id, proc_msg_id, success_msg)
+                finish_status(user_id, proc_msg_id, success_msg)
                 send_to_logger(message, safe_get_messages(user_id).VIDEO_UPLOAD_COMPLETED_SPLITTING_LOG_MSG)
                 try:
                     from COMMANDS.subtitles_cmd import clear_subs_cache_for
