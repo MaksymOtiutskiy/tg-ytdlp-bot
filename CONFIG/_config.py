@@ -255,6 +255,10 @@ class Config(object):
     CATCHUP_DEFAULT = 20
     CATCHUP_MAX = 200
     #######################################################
+    # Reply keyboard (/clean /cookie /settings buttons) for users who never ran /keyboard:
+    # "OFF" (default), "1x3", "2x3" or "FULL"
+    REPLY_KEYBOARD_DEFAULT = "OFF"
+
     # AI buddy in groups - a chat member with a character, for fun.
     # Off until the owner sets provider, key and model. Any OpenAI-compatible API
     # (OpenAI, NVIDIA, OpenRouter, Groq, Ollama...) or Anthropic.
@@ -263,7 +267,7 @@ class Config(object):
     AI_API_KEY = None                 # key for that provider (better: environment variable)
     AI_BASE_URL = None                # e.g. https://integrate.api.nvidia.com/v1
     AI_MODEL = None                   # model id as the provider spells it
-    AI_TEMPERATURE = 0.9              # OpenAI-compatible APIs only
+    AI_TEMPERATURE = 0.7              # OpenAI-compatible APIs only
     AI_EXTRA_BODY = None              # extra JSON fields for the OpenAI-compatible request
     AI_EFFORT = None                  # Anthropic only: low | medium | high (models that support it)
     AI_MAX_TOKENS = 2000

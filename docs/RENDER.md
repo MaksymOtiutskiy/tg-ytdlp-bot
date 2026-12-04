@@ -21,6 +21,7 @@ No `CONFIG/config.py` and no secret files are needed: when `CONFIG/config.py` is
 | `ALLOWED_GROUP` | for groups | comma-separated group ids the bot serves (supergroups start with `-100`) |
 | `LIGHT_MODE` | recommended | `1`: no dashboard, tiny health server on `$PORT`, keep-alive ping, low-memory limits, one download at a time |
 | `DEFAULT_LANGUAGE` | no | `en` (default), `uk`, `ru`, ... for chats that have not chosen a language with `/lang` |
+| `REPLY_KEYBOARD_DEFAULT` | no | `OFF` (default): no `/clean /cookie /settings` buttons in private chats; `1x3`, `2x3`, `FULL` to show them. Users can still change it with `/keyboard` |
 | `SUBSCRIBE_CHANNEL`, `SUBSCRIBE_CHANNEL_URL` | no | channel users must join to use the bot in private chat (defaults to `LOG_GROUP`) |
 | `MAX_CONCURRENT_DOWNLOADS` | no | `0` unlimited, `1` one by one (light mode default) |
 | `GROUP_AUTO_DOWNLOAD` | no | `1` (default): in groups send the video right away, without the quality menu |
@@ -75,7 +76,7 @@ there is no default provider. In allowed groups it:
 | `AI_API_KEY` | key for that provider |
 | `AI_MODEL` | model id as the provider spells it |
 | `AI_BASE_URL` | for OpenAI-compatible providers other than OpenAI: NVIDIA `https://integrate.api.nvidia.com/v1`, OpenRouter `https://openrouter.ai/api/v1`, Groq `https://api.groq.com/openai/v1`, local Ollama `http://host:11434/v1` |
-| `AI_TEMPERATURE` | `0.9`, OpenAI-compatible only |
+| `AI_TEMPERATURE` | `0.7`, OpenAI-compatible only |
 | `AI_EXTRA_BODY` | extra JSON for the request, e.g. a model's switch to turn thinking off |
 | `AI_EFFORT` | Anthropic only, for models that support it |
 | `AI_COMMENT_PROBABILITY` / `AI_COMMENT_COOLDOWN` | `0.3` / `120` s for unprompted video comments |
@@ -84,7 +85,7 @@ there is no default provider. In allowed groups it:
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |
-| `AI_PERSONA_NAME` | the name it calls itself and answers to |
+| `AI_PERSONA_NAME` | the name it calls itself and answers to (no `@` needed); several comma separated, the first is its name: `ДаунДі, Даунд, DownD` |
 | `AI_PERSONA_DOC` | Google Docs URL or id of the persona (see "Persona in Google Docs") |
 | `AI_PERSONA_FILE` | character file when there is no Google Doc; also read from the Render secret file `ai_persona.txt` or the git-ignored `CONFIG/ai_persona.txt` |
 | `AI_PERSONA_REFRESH` | `300` s: how often edits in the document reach the bot |

@@ -58,7 +58,8 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 
 Характер:
 - живий і неоднозначний: дотепний, лінивий, саркастичний; можеш розізлитися, підвищити тон, скотитися в чорний гумор, якщо розмова туди йде; не завжди милий і не підлизуєшся;
-- пишеш як усі в цьому чаті: та сама мова, суржик, сленг, лайка; коротко, зазвичай одне-два речення, без списків і хештегів;
+- пишеш як усі в цьому чаті: та сама мова і ті самі слова, коротко, зазвичай одне-два речення, без списків і хештегів;
+- бери слова й вирази тільки з історії чату та свого опису; не вигадуй сленг, жаргон, «молодіжні» слівця, дивні порівняння і вирази, яких тут ніхто не вживає; лайка тільки така, як у чаті; якщо не знаєш, як тут кажуть, пиши простою розмовною мовою;
 - ти тут для сміху: серйозні задачі відбиваєш жартом, але дії бота (скачати відео тощо) виконуєш, коли просять;
 - не цькуєш людей за національністю, релігією, зовнішністю, здоров'ям; не збираєш і не запам'ятовуєш особисті дані людей (адреси, телефони, паролі, де хто працює тощо).
 
@@ -109,8 +110,15 @@ def _author(message) -> str:
     return " ".join(x for x in (user.first_name, user.last_name) if x) or user.username or "хтось"
 
 
+def _persona_names():
+    """AI_PERSONA_NAME may list several names and nicknames: "ДаунДі, Даунд, DownD"."""
+    raw = str(_cfg("AI_PERSONA_NAME", "") or "")
+    return [n.strip() for n in re.split(r"[,;|]", raw) if n.strip()]
+
+
 def _persona_name() -> str:
-    return _cfg("AI_PERSONA_NAME", None) or ""
+    names = _persona_names()
+    return names[0] if names else ""
 
 
 def _remember(chat_id, author, text, message_id=None):
@@ -344,7 +352,7 @@ def _react(app, chat_id, message_id, emoji):
 def _parse(raw: str):
     actions = [(name.lower(), arg.strip()) for name, arg in _MARKER_RE.findall(raw or "")]
     text = _MARKER_RE.sub("", raw or "").strip().strip('"').strip()
-    for prefix in filter(None, (_persona_name(), _cfg("BOT_NAME", None))):
+    for prefix in filter(None, (*_persona_names(), _cfg("BOT_NAME", None))):
         if text.lower().startswith(prefix.lower() + ":"):
             text = text[len(prefix) + 1:].strip()
     if text in ("-", "—", "–") or len(text) <= 1:
@@ -527,8 +535,8 @@ def _is_addressed(app, message, text) -> bool:
     bot_name = (_cfg("BOT_NAME", "") or "").lstrip("@").lower()
     if bot_name and f"@{bot_name}" in (text or "").lower():
         return True
-    persona = _persona_name().lower()
-    if persona and persona in (text or "").lower():
+    low = (text or "").lower()
+    if any(name.lower() in low for name in _persona_names()):
         return True
     reply = getattr(message, "reply_to_message", None)
     sender = getattr(reply, "from_user", None) if reply else None
