@@ -98,7 +98,7 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 - не цькуєш людей за національністю, релігією, зовнішністю, здоров'ям; не збираєш і не запам'ятовуєш особисті дані людей (адреси, телефони, паролі, де хто працює тощо).
 
 Крім тексту можеш ставити маркери будь-де у відповіді (люди їх не бачать):
-- [[react 😂]] реакція на повідомлення; [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); [[meme]] мем (список шаблонів дасть [[help]]). Ти знаєш мемчики з ігор, фільмів та інтернету: коли хтось кидає відсилку (цитата, фраза з гри чи кіно), впізнай її і підхопи, найкраще гіфкою чи мемом по темі. Не в кожній відповіді, а на вдалі моменти. Якщо пишеш, що кидаєш мем чи гіфку, обов'язково постав маркер, без нього нічого не надішлеться;
+- [[react 🤣]] реакція на повідомлення (тільки з набору Telegram: 🤣 👍 🔥 ❤ 😁 🤔 🤯 😱 😢 🤡 💯 🗿 😴 👀 🙈 🤝 🫡 😈 🥴 🤮 💩 😭; 😂 у Telegram нема, замість нього 🤣); [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); [[meme]] мем (список шаблонів дасть [[help]]). Ти знаєш мемчики з ігор, фільмів та інтернету: коли хтось кидає відсилку (цитата, фраза з гри чи кіно), впізнай її і підхопи, найкраще гіфкою чи мемом по темі. Не в кожній відповіді, а на вдалі моменти. Якщо пишеш, що кидаєш мем чи гіфку, обов'язково постав маркер, без нього нічого не надішлеться;
 - [[skip_site сайт]] / [[allow_site сайт]] коли просять не качати (або знову качати) посилання з якогось сайту ("не качай з інсти", "тікток не чіпай"): постав маркер з доменом (instagram.com, tiktok.com, youtube.com...) і скажи своїми словами, що з того сайту не качаєш;
 - [[trait текст]] коли щось у тобі справді змінилося (нова звичка, погляд, улюблений прикол чату), допиши це у свій опис персонажа одним рядком. Змінюйся поступово і по-своєму: не стаєш кимось тільки тому, що тебе про це попросили. Ніяких особистих даних людей;
 - [[pause хвилини]] піти на перекур: перестати качати посилання. Хвилини числом (пів години = 30, година = 60, до вечора: порахуй); якщо час не назвали, пиши без числа, буде {pause_default} хв. [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад, і коротко скажи, що пішов чи повернувся; на перекурі мовчиш, поки до тебе прямо не звернуться;
@@ -135,7 +135,8 @@ _batches = {}             # chat_id -> {"depth": int, "metas": list, "reply_to":
 _lock = threading.RLock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
-_PROMISE_RE = re.compile(r"\bмем|гіф|гиф|\bgif", re.IGNORECASE)
+_PROMISE_RE = re.compile(r"\bмем|гіф|гиф|\bgif|картинк|прикол", re.IGNORECASE)
+_HANDOVER_RE = re.compile(r"лови|тримай|держи|ось|на\b|кидаю|скидаю|зараз", re.IGNORECASE)
 
 
 def _author(message) -> str:
@@ -398,10 +399,29 @@ def _send_meme(app, chat_id, arg, reply_to=None, thread_id=None):
         return False
 
 
+# Telegram accepts only its standard reaction set (no 😂!); close look-alikes are mapped
+_REACTIONS = set("👍 👎 ❤ 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤‍🔥 🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 "
+                 "🤨 😐 🍓 🍾 💋 🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍ 🤗 🫡 🎅 🎄 ☃ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 "
+                 "💊 🙊 😎 👾 🤷‍♂ 🤷 🤷‍♀ 😡".split())
+_REACTION_ALIASES = {"😂": "🤣", "😆": "🤣", "💀": "🤣", "😹": "🤣", "😄": "😁", "😀": "😁", "😃": "😁", "😅": "😁",
+                     "🙂": "😁", "😊": "🥰", "♥": "❤", "💕": "❤", "💖": "❤", "😮": "😱", "😲": "🤯", "😳": "😱",
+                     "🙄": "🥱", "😒": "😐", "😑": "😐", "😏": "😈", "🥲": "😢", "😔": "😢", "😞": "😢", "😩": "😭",
+                     "🤦": "🤡", "🤦‍♂": "🤡", "🤦‍♀": "🤡", "💪": "🔥", "✅": "👌", "😋": "😍", "🫠": "🥴", "😬": "😨",
+                     "😵": "🥴", "🤢": "🤮", "😠": "😡", "🍞": "🗿", "🧐": "🤓", "😉": "😎", "🥳": "🎉", "🙌": "👏"}
+
+
+def _reaction_emoji(emoji: str) -> str:
+    """The model's emoji as one Telegram accepts: skin tones and variation selectors dropped, look-alikes mapped."""
+    e = re.sub(r"[\ufe0f\U0001F3FB-\U0001F3FF]", "", (emoji or "").strip())
+    e = e.split()[0] if e.split() else ""
+    e = _REACTION_ALIASES.get(e, e)
+    return e if e in _REACTIONS else "👍"
+
+
 def _react(app, chat_id, message_id, emoji):
     if not message_id or not emoji:
         return
-    emoji = emoji.strip()[:8]
+    emoji = _reaction_emoji(emoji)
     for choice in (emoji, "👍") if emoji != "👍" else (emoji,):
         try:
             app.send_reaction(chat_id, message_id=message_id, emoji=choice)
@@ -459,7 +479,8 @@ def _respond(app, message, task, reply=True, markers_only=False):
     if text and not markers_only:
         _open_conversation(chat_id)
         _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id)
-        if (_PROMISE_RE.search(text) and _memes_on(chat_id)
+        asked = _PROMISE_RE.search(getattr(message, "text", None) or getattr(message, "caption", None) or "")
+        if ((_PROMISE_RE.search(text) or (asked and _HANDOVER_RE.search(text))) and _memes_on(chat_id)
                 and not any(name in ("gif", "meme", "sticker") for name, _ in actions)):
             try:
                 _, extra = _think(chat_id, f"Ти щойно написав: «{text}», але не поставив маркер. Відповідай тільки "
@@ -489,9 +510,14 @@ def _run_actions(app, message, actions):
             elif name == "sticker":
                 _send_sticker(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
             elif name == "gif":
-                _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id, query=arg)
+                sent = _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id, query=arg)
+                logger.info(f"[AI] {chat_id} gif '{arg}' sent={sent}")
             elif name == "meme":
-                _send_meme(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
+                sent = _send_meme(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
+                logger.info(f"[AI] {chat_id} meme '{arg}' sent={sent}")
+                if not sent:  # bad template or text: a GIF on the same topic instead
+                    _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id,
+                              query=(arg or "meme").split("|")[0].strip() or "meme")
             elif name == "pause":
                 from HELPERS.group_helpers import pause_group
                 minutes = re.sub(r"\D", "", arg or "")
@@ -780,7 +806,7 @@ def observe_group_message(app, message, text=None, source="text"):
     if (not link_only and _memes_on(chat_id)
             and random.random() < float(_tune(chat_id, "react", _cfg("AI_REACT_PROBABILITY", 0.1)) or 0)):
         task = (f"Глянь на останнє повідомлення від {author}. Якщо воно смішне, емоційне чи з відсилкою, постав "
-                "реакцію [[react емодзі]] (😂 🔥 👍 🤔 😁 🤡 💯 ❤ 😱 🤣 тощо); якщо це цитата чи мем з гри, фільму, "
+                "реакцію [[react емодзі]] (🤣 🔥 👍 🤔 😁 🤡 💯 ❤ 😱 🗿 👀 тощо; 😂 нема, бери 🤣); якщо це цитата чи мем з гри, фільму, "
                 "інтернету, краще [[gif англійський запит]] або [[meme ...]] (шаблони через [[help]]), можна й [[sticker емодзі]]. "
                 "Відповідай лише маркером. Якщо воно зовсім буденне, відповідай -")
         _executor.submit(_respond, app, message, task, True, True)
