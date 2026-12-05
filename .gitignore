@@ -133,3 +133,6 @@ CONFIG/ai_persona.txt
 google_service_account.json
 CONFIG/google_service_account.json
 .env.local
+
+# start-home.ps1 log
+logs/

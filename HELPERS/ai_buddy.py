@@ -495,6 +495,25 @@ def _respond(app, message, task, reply=True, markers_only=False):
     _run_actions(app, message, actions)
 
 
+def explain_failure(chat_id, reason: str, url: str = "") -> str:
+    """The persona's short reply when a download failed ('' if the AI is off here or gives nothing)."""
+    if not _chat_on(chat_id) or (int(chat_id) > 0 and not _private_allowed(chat_id)):
+        return ""
+    site = re.sub(r"^www\.", "", (re.findall(r"https?://([^/\s]+)", url or "") or [""])[0])
+    try:
+        text, _ = _think(chat_id, f"Не вийшло скачати відео{' з ' + site if site else ''}: {reason}. Скажи про це "
+                                  "одним-двома короткими реченнями у своєму стилі, по-людськи: що саме з цим відео і що "
+                                  "можна зробити (спробувати пізніше, кинути інше посилання, інші сайти качаються). "
+                                  "Без слів cookies, сервер, помилка, код, акаунт бота; не вибачайся довго і не "
+                                  "кажи, що вже качаєш. Без маркерів.")
+    except Exception as e:
+        logger.info(f"[AI] {chat_id} failure reply failed: {e}")
+        return ""
+    if text:
+        _remember(chat_id, _persona_name() or "бот", text, own=True)
+    return text
+
+
 def _media_for(chat_id, about: str):
     """One more short call for a GIF or a meme that fits the moment; a plain GIF if the model gives none."""
     from HELPERS import media_search
