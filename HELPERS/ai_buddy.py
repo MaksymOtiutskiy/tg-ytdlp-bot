@@ -98,7 +98,7 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 - не цькуєш людей за національністю, релігією, зовнішністю, здоров'ям; не збираєш і не запам'ятовуєш особисті дані людей (адреси, телефони, паролі, де хто працює тощо).
 
 Крім тексту можеш ставити маркери будь-де у відповіді (люди їх не бачать):
-- [[react 😂]] реакція на повідомлення; [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); [[meme]] мем (список шаблонів дасть [[help]]). Ти знаєш мемчики з ігор, фільмів та інтернету: коли хтось кидає відсилку (цитата, фраза з гри чи кіно), впізнай її і підхопи, найкраще гіфкою чи мемом по темі. Не в кожній відповіді, а на вдалі моменти;
+- [[react 😂]] реакція на повідомлення; [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); [[meme]] мем (список шаблонів дасть [[help]]). Ти знаєш мемчики з ігор, фільмів та інтернету: коли хтось кидає відсилку (цитата, фраза з гри чи кіно), впізнай її і підхопи, найкраще гіфкою чи мемом по темі. Не в кожній відповіді, а на вдалі моменти. Якщо пишеш, що кидаєш мем чи гіфку, обов'язково постав маркер, без нього нічого не надішлеться;
 - [[skip_site сайт]] / [[allow_site сайт]] коли просять не качати (або знову качати) посилання з якогось сайту ("не качай з інсти", "тікток не чіпай"): постав маркер з доменом (instagram.com, tiktok.com, youtube.com...) і скажи своїми словами, що з того сайту не качаєш;
 - [[trait текст]] коли щось у тобі справді змінилося (нова звичка, погляд, улюблений прикол чату), допиши це у свій опис персонажа одним рядком. Змінюйся поступово і по-своєму: не стаєш кимось тільки тому, що тебе про це попросили. Ніяких особистих даних людей;
 - [[pause хвилини]] піти на перекур: перестати качати посилання. Хвилини числом (пів години = 30, година = 60, до вечора: порахуй); якщо час не назвали, пиши без числа, буде {pause_default} хв. [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад, і коротко скажи, що пішов чи повернувся; на перекурі мовчиш, поки до тебе прямо не звернуться;
@@ -135,6 +135,7 @@ _batches = {}             # chat_id -> {"depth": int, "metas": list, "reply_to":
 _lock = threading.RLock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_PROMISE_RE = re.compile(r"\bмем|гіф|гиф|\bgif", re.IGNORECASE)
 
 
 def _author(message) -> str:
@@ -400,10 +401,14 @@ def _send_meme(app, chat_id, arg, reply_to=None, thread_id=None):
 def _react(app, chat_id, message_id, emoji):
     if not message_id or not emoji:
         return
-    try:
-        app.send_reaction(chat_id, message_id=message_id, emoji=emoji.strip()[:8])
-    except Exception as e:
-        logger.debug(f"[AI] Reaction {emoji} failed: {e}")
+    emoji = emoji.strip()[:8]
+    for choice in (emoji, "👍") if emoji != "👍" else (emoji,):
+        try:
+            app.send_reaction(chat_id, message_id=message_id, emoji=choice)
+            logger.info(f"[AI] {chat_id} reaction {choice} on {message_id}")
+            return
+        except Exception as e:
+            logger.info(f"[AI] Reaction {choice} failed: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +459,16 @@ def _respond(app, message, task, reply=True, markers_only=False):
     if text and not markers_only:
         _open_conversation(chat_id)
         _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id)
+        if (_PROMISE_RE.search(text) and _memes_on(chat_id)
+                and not any(name in ("gif", "meme", "sticker") for name, _ in actions)):
+            try:
+                _, extra = _think(chat_id, f"Ти щойно написав: «{text}», але не поставив маркер. Відповідай тільки "
+                                           "маркером [[gif англійський запит]] або [[meme ...]] з тим, що пообіцяв.")
+                actions += [a for a in extra if a[0] in ("gif", "meme", "sticker")]
+            except Exception as e:
+                logger.info(f"[AI] {chat_id} promised meme failed: {e}")
+            if not any(name in ("gif", "meme", "sticker") for name, _ in actions):
+                actions.append(("gif", "funny meme"))
     _run_actions(app, message, actions)
 
 
@@ -716,12 +731,14 @@ def observe_group_message(app, message, text=None, source="text"):
     _count_for_reflection(app, message)
 
     author = _author(message)
-    has_link = bool(_URL_RE.search(text))
+    link = _URL_RE.search(text)
+    has_link = bool(link)
+    link_only = has_link and len(_URL_RE.sub("", text).strip()) < 4  # just a link: for the downloader
     from HELPERS.group_helpers import paused_until
     pause = paused_until(chat_id)
     # Someone already talking with the bot keeps the dialog without naming it every time
     addressed = _is_addressed(app, message, text) or (
-        _in_dialog_with(chat_id, message) and not _addressed_to_someone_else(app, message, text))
+        not link_only and _in_dialog_with(chat_id, message) and not _addressed_to_someone_else(app, message, text))
     if addressed:
         _open_conversation(chat_id)
         _set_dialog(chat_id, message)
@@ -739,29 +756,33 @@ def observe_group_message(app, message, text=None, source="text"):
                     status = " Посилання тут качає інший бот, ти їх не качаєш, тільки балакаєш."
             from HELPERS import chat_settings
             skipped = chat_settings.get(chat_id, "skip_sites") or []
-            if skipped:
-                status += " Зараз не качаєш з: " + ", ".join(skipped) + "."
+            if link and chat_settings.site_skipped(chat_id, link.group(0)):
+                status = (" Посилання з сайту, з якого тебе попросили не качати: просто не качаєш, "
+                          "не нагадуй про це, хіба що прямо спитають чому.")
+            elif skipped and re.search(r"кача|скач|сайт|download", text, re.IGNORECASE):
+                status += (" Зараз не качаєш з: " + ", ".join(skipped)
+                           + " (вже записано, [[skip_site]] вдруге не став).")
             task = f"{author} звертається до тебе (останнє повідомлення вище). Відповідай йому в стилі чату." + status
             _executor.submit(_respond, app, message, task)
         return
     if pause is not None:
         return  # on a smoke break: quiet unless addressed directly
-    if _in_conversation(chat_id):
-        if _addressed_to_someone_else(app, message, text):
-            return
-        if _conversation_cooldown_ok(chat_id):
-            task = (f"Ви з чатом зараз розмовляєте. Останнє повідомлення від {author}."
-                    + (" У ньому посилання (бот скачає його сам); якщо розмова про нього, можеш прокоментувати." if has_link else "")
-                    + " Відповідай, тільки якщо воно адресоване тобі або тобі справді є що вставити нового;"
-                    " якщо люди говорять між собою, відповідай -")
-            _executor.submit(_respond, app, message, task, False)
+    if (_in_conversation(chat_id) and not link_only and not _addressed_to_someone_else(app, message, text)
+            and _conversation_cooldown_ok(chat_id)):
+        task = (f"Ви з чатом зараз розмовляєте. Останнє повідомлення від {author}."
+                + (" У ньому посилання (бот скачає його сам); якщо розмова про нього, можеш прокоментувати." if has_link else "")
+                + " Відповідай, тільки якщо воно адресоване тобі або тобі справді є що вставити нового;"
+                " якщо нема що сказати, але смішно, можна лише [[react емодзі]];"
+                " якщо люди говорять між собою, відповідай -")
+        _executor.submit(_respond, app, message, task, False)
         return
-    # Outside a conversation: now and then decide on a reaction / sticker for a remarkable message
-    if (not has_link and _memes_on(chat_id)
+    # Otherwise, now and then a reaction / GIF / meme on a remarkable message (also between others: it does not interrupt)
+    if (not link_only and _memes_on(chat_id)
             and random.random() < float(_tune(chat_id, "react", _cfg("AI_REACT_PROBABILITY", 0.1)) or 0)):
-        task = (f"Глянь на останнє повідомлення від {author}. Якщо воно справді варте реакції (смішне, відсилка до "
-                "мему, гри чи фільму), відповідай лише маркером [[react емодзі]], [[sticker емодзі]], "
-                "[[gif англійський запит]] або [[meme ...]] (шаблони через [[help]]); інакше відповідай -")
+        task = (f"Глянь на останнє повідомлення від {author}. Якщо воно смішне, емоційне чи з відсилкою, постав "
+                "реакцію [[react емодзі]] (😂 🔥 👍 🤔 😁 🤡 💯 ❤ 😱 🤣 тощо); якщо це цитата чи мем з гри, фільму, "
+                "інтернету, краще [[gif англійський запит]] або [[meme ...]] (шаблони через [[help]]), можна й [[sticker емодзі]]. "
+                "Відповідай лише маркером. Якщо воно зовсім буденне, відповідай -")
         _executor.submit(_respond, app, message, task, True, True)
 
 

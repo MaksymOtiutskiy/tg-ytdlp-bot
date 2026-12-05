@@ -23,9 +23,9 @@ _lock = threading.RLock()
 
 CHATTINESS = {
     #           conversation cooldown s, react/meme chance, video comment chance, conversation minutes
-    "quiet":   {"cooldown": 300, "react": 0.04, "comment": 0.1, "minutes": 3},
-    "normal":  {"cooldown": 90,  "react": 0.12, "comment": 0.3, "minutes": 5},
-    "chatty":  {"cooldown": 30,  "react": 0.25, "comment": 0.5, "minutes": 8},
+    "quiet":   {"cooldown": 300, "react": 0.08, "comment": 0.1, "minutes": 3},
+    "normal":  {"cooldown": 90,  "react": 0.25, "comment": 0.3, "minutes": 5},
+    "chatty":  {"cooldown": 30,  "react": 0.4,  "comment": 0.5, "minutes": 8},
 }
 QUALITIES = ("480", "720", "1080", "best")
 
