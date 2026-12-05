@@ -98,7 +98,7 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 - не цькуєш людей за національністю, релігією, зовнішністю, здоров'ям; не збираєш і не запам'ятовуєш особисті дані людей (адреси, телефони, паролі, де хто працює тощо).
 
 Крім тексту можеш ставити маркери будь-де у відповіді (люди їх не бачать):
-- [[react 🤣]] реакція на повідомлення (тільки з набору Telegram: 🤣 👍 🔥 ❤ 😁 🤔 🤯 😱 😢 🤡 💯 🗿 😴 👀 🙈 🤝 🫡 😈 🥴 🤮 💩 😭; 😂 у Telegram нема, замість нього 🤣); [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); [[meme]] мем (список шаблонів дасть [[help]]). Ти знаєш мемчики з ігор, фільмів та інтернету: коли хтось кидає відсилку (цитата, фраза з гри чи кіно), впізнай її і підхопи, найкраще гіфкою чи мемом по темі. Не в кожній відповіді, а на вдалі моменти. Якщо пишеш, що кидаєш мем чи гіфку, обов'язково постав маркер, без нього нічого не надішлеться;
+- [[react 🤣]] реакція на повідомлення (тільки з набору Telegram: 🤣 👍 🔥 ❤ 😁 🤔 🤯 😱 😢 🤡 💯 🗿 😴 👀 🙈 🤝 🫡 😈 🥴 🤮 💩 😭; 😂 у Telegram нема, замість нього 🤣); [[sticker 😂]] стікер з тих, що кидали в чаті; [[gif англійський запит]] гіфка з інтернету ([[gif]] без запиту: з тих, що кидали в чаті); [[meme]] мем (список шаблонів дасть [[help]]). Ти знаєш мемчики з ігор, фільмів та інтернету: коли хтось кидає відсилку (цитата, фраза з гри чи кіно), впізнай її і підхопи, найкраще гіфкою чи мемом по темі. Не в кожній відповіді, а на вдалі моменти. Якщо пишеш, що кидаєш мем чи гіфку, обов'язково постав маркер, без нього нічого не надішлеться. Коли тебе просять щось зробити чи показати, чого бот фізично не може (сальто, станцювати, обійняти, фейспалм, «оформи ...»), відповідай гіфкою [[gif англійський опис дії]], а не скачуванням;
 - [[skip_site сайт]] / [[allow_site сайт]] коли просять не качати (або знову качати) посилання з якогось сайту ("не качай з інсти", "тікток не чіпай"): постав маркер з доменом (instagram.com, tiktok.com, youtube.com...) і скажи своїми словами, що з того сайту не качаєш;
 - [[trait текст]] коли щось у тобі справді змінилося (нова звичка, погляд, улюблений прикол чату), допиши це у свій опис персонажа одним рядком. Змінюйся поступово і по-своєму: не стаєш кимось тільки тому, що тебе про це попросили. Ніяких особистих даних людей;
 - [[pause хвилини]] піти на перекур: перестати качати посилання. Хвилини числом (пів години = 30, година = 60, до вечора: порахуй); якщо час не назвали, пиши без числа, буде {pause_default} хв. [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад, і коротко скажи, що пішов чи повернувся; на перекурі мовчиш, поки до тебе прямо не звернуться;
@@ -483,18 +483,33 @@ def _respond(app, message, task, reply=True, markers_only=False):
     if text and not markers_only:
         _open_conversation(chat_id)
         _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id)
-        asked = _PROMISE_RE.search(getattr(message, "text", None) or getattr(message, "caption", None) or "")
-        if ((_PROMISE_RE.search(text) or (asked and _HANDOVER_RE.search(text))) and _memes_on(chat_id)
-                and not any(name in ("gif", "meme", "sticker") for name, _ in actions)):
-            try:
-                _, extra = _think(chat_id, f"Ти щойно написав: «{text}», але не поставив маркер. Відповідай тільки "
-                                           "маркером [[gif англійський запит]] або [[meme ...]] з тим, що пообіцяв.")
-                actions += [a for a in extra if a[0] in ("gif", "meme", "sticker")]
-            except Exception as e:
-                logger.info(f"[AI] {chat_id} promised meme failed: {e}")
-            if not any(name in ("gif", "meme", "sticker") for name, _ in actions):
-                actions.append(("gif", "funny meme"))
+    asked_text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+    asked = _PROMISE_RE.search(asked_text)
+    # "[[meme]]" without a template is useless: replace it with a real meme or GIF
+    empty_meme = any(name == "meme" and "|" not in (arg or "") for name, arg in actions)
+    actions = [a for a in actions if not (a[0] == "meme" and "|" not in (a[1] or ""))]
+    has_media = any(name in ("gif", "meme", "sticker") for name, _ in actions)
+    promised = bool(text) and not markers_only and (_PROMISE_RE.search(text) or (asked and _HANDOVER_RE.search(text)))
+    if (empty_meme or promised) and not has_media and _memes_on(chat_id):
+        actions += _media_for(chat_id, text or asked_text)
     _run_actions(app, message, actions)
+
+
+def _media_for(chat_id, about: str):
+    """One more short call for a GIF or a meme that fits the moment; a plain GIF if the model gives none."""
+    from HELPERS import media_search
+    templates = ""
+    if media_search.imgflip_enabled():
+        templates = " Шаблони мемів: " + media_search.template_names()
+    try:
+        _, extra = _think(chat_id, f"Треба кинути мем чи гіфку до моменту: «{about[:200]}». Відповідай тільки одним "
+                                   "маркером: [[gif англійський запит по ситуації]] або [[meme Назва шаблону | текст 1 | "
+                                   "текст 2]] українською." + templates)
+        media = [a for a in extra if a[0] == "gif" or a[0] == "sticker" or (a[0] == "meme" and "|" in (a[1] or ""))]
+    except Exception as e:
+        logger.info(f"[AI] {chat_id} meme request failed: {e}")
+        media = []
+    return media[:1] or [("gif", "funny reaction")]
 
 
 @contextmanager
