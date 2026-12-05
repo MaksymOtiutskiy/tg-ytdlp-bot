@@ -468,6 +468,11 @@ if __name__ == "__main__":
         state_store.start_sync_loop()
     except Exception as e:
         print(f"⚠️ State sync not started: {e}")
+    try:  # which YouTube client works from this address without cookies
+        from HELPERS import yt_probe
+        yt_probe.start()
+    except Exception as e:
+        print(f"⚠️ YouTube probe not started: {e}")
 
     if not leader.enabled():
         app.start()

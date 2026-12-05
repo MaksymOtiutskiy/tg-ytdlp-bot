@@ -1740,6 +1740,11 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                     elif "Sign in to confirm" in error_message:
                         error_code = "SIGN_IN_REQUIRED"
                         error_description = "Sign in required - cookies needed"
+                        try:
+                            from HELPERS import yt_probe
+                            yt_probe.recheck_soon()
+                        except Exception:
+                            pass
                         # Auto rotate IP on SIGN_IN_REQUIRED
                         try:
                             from services.system_service import rotate_ip

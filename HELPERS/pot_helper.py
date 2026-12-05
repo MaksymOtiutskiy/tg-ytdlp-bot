@@ -70,6 +70,13 @@ def add_pot_to_ytdl_opts(ytdl_opts: dict, url: str) -> dict:
     Returns:
         dict: Updated yt-dlp options dict
     """
+    # YouTube player client that gets through from this address without cookies (HELPERS/yt_probe.py)
+    if is_youtube_url(url):
+        try:
+            from HELPERS import yt_probe
+            yt_probe.apply(ytdl_opts)
+        except Exception as e:
+            logger.warning(f"[YT-PROBE] apply failed: {e}")
     # Check whether the PO token provider is enabled
     if not getattr(Config, 'YOUTUBE_POT_ENABLED', False):
         messages = safe_get_messages()
@@ -246,6 +253,9 @@ def build_cli_extractor_args(url: str) -> list[str]:
     try:
         # Check enablement and domain
         if not getattr(Config, 'YOUTUBE_POT_ENABLED', False):
+            if is_youtube_url(url):
+                from HELPERS import yt_probe
+                return yt_probe.cli_args()
             return []
         if not is_youtube_url(url):
             return []
