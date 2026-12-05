@@ -145,6 +145,15 @@ def send_error_to_user(message, msg, url: str = None):
     if is_group or "Error Code:" in str(msg):
         plain = re.sub(r"<[^>]+>", "", str(msg))
         logger.error(f"[USER-ERROR] chat {user_id} url={url_str or '-'}: {plain[-1500:]}")
+        # the AI agent tries other ways first (HELPERS/agent.py); it replies itself when done
+        if "Error Code:" in str(msg) and error_kind(msg)[0] in ("login", "other"):
+            try:
+                from HELPERS import agent
+                if agent.start_failure(message, url_str, plain, user_error_text(user_id, msg, url_str, use_ai=False)):
+                    safe_send_message(user_id, "🔧 Стандартно не вийшло, пробую інакше…", message=message)
+                    return
+            except Exception as e:
+                logger.warning(f"[AGENT] not started: {e}")
         text = user_error_text(user_id, msg, url_str)
         if text:
             safe_send_message(user_id, text, message=message)
@@ -197,19 +206,20 @@ def error_kind(msg) -> tuple:
     return "other", "щось пішло не так при скачуванні"
 
 
-def user_error_text(chat_id, msg, url: str = "") -> str:
+def user_error_text(chat_id, msg, url: str = "", use_ai: bool = True) -> str:
     """A reply the chat can live with: the persona's own words if the AI is on there, else a ready phrase."""
     import random
     kind, reason = error_kind(msg)
     if kind == "unsupported":
         return ""
-    try:
-        from HELPERS import ai_buddy
-        text = ai_buddy.explain_failure(chat_id, reason, url)
-        if text:
-            return text
-    except Exception as e:
-        logger.info(f"[USER-ERROR] AI reply failed: {e}")
+    if use_ai:
+        try:
+            from HELPERS import ai_buddy
+            text = ai_buddy.explain_failure(chat_id, reason, url)
+            if text:
+                return text
+        except Exception as e:
+            logger.info(f"[USER-ERROR] AI reply failed: {e}")
     try:
         from CONFIG.LANGUAGES.language_router import language_router
         lang = language_router.get_user_language(chat_id) or "uk"

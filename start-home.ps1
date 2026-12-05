@@ -30,6 +30,7 @@ function Write-HomeLog($text) { [IO.File]::AppendAllText($log, "[$(Get-Date -For
 
 # cmd writes Python's UTF-8 output to the log byte for byte (PowerShell 5 would re-encode it)
 cmd /c "`"$py`" -m HELPERS.state_store restore >> `"$log`" 2>&1"
+cmd /c "`"$py`" -m HELPERS.agent_sandbox >> `"$log`" 2>&1"  # agent sandbox runtime, once
 while ($true) {
     Write-HomeLog "starting bot"
     cmd /c "`"$py`" magic.py >> `"$log`" 2>&1"

@@ -37,6 +37,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+# Python sandbox for the AI agent (CPython for WebAssembly, pinned and checksummed; not kept in git)
+RUN python -m HELPERS.agent_sandbox || echo "agent sandbox runtime skipped"
+
 # Copy and make the entrypoint executable
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh

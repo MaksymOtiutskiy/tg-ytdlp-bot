@@ -136,3 +136,5 @@ CONFIG/google_service_account.json
 
 # start-home.ps1 log
 logs/
+# AI agent: sandbox runtime, job folders, local recipes
+agent/

@@ -235,6 +235,10 @@ if _allowed_groups:
     # handler group -1: before the catch-all private text handler (url_distractor)
     app.on_message(filters.group & filters.command("menu"), group=-1)(_wrap_group(lambda a, m: menu_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.private & filters.command("menu"), group=-1)(menu_command)
+    # /recipes: what the AI agent learned (owner and admins)
+    from HELPERS.agent import recipes_command
+    app.on_message(filters.group & filters.command("recipes"), group=-1)(_wrap_group(lambda a, m: recipes_command(a, m) if _is_allowed_group(m) else None))
+    app.on_message(filters.private & filters.command("recipes"), group=-1)(recipes_command)
     app.on_callback_query(filters.regex(r"^dm\|"), group=-1)(menu_callback)
     # /links on|off: download links in the group or only chat
     from HELPERS.group_helpers import links_command
@@ -473,6 +477,11 @@ if __name__ == "__main__":
         yt_probe.start()
     except Exception as e:
         print(f"⚠️ YouTube probe not started: {e}")
+    try:  # leftovers of AI agent jobs
+        from HELPERS import agent
+        agent.cleanup_workspace()
+    except Exception as e:
+        print(f"⚠️ Agent cleanup failed: {e}")
 
     if not leader.enabled():
         app.start()
