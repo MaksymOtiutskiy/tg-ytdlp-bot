@@ -4,6 +4,7 @@
 # ########################################
 
 import os
+from HELPERS.group_helpers import queued, progress_interval, finish_status, compact_status, edit_status_or_send
 from HELPERS.logger import get_log_channel
 from CONFIG.logger_msg import LoggerMsg
 import threading
@@ -167,6 +168,7 @@ def embed_cover_mp3(mp3_path, cover_path, title=None, artist=None, album=None):
         return False
 
 # @reply_with_keyboard
+@queued
 def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None, video_count=1, video_start_with=1, format_override=None, cookies_already_checked=False, use_proxy=False, cached_video_info=None):
     # Reset the checked cookie-source cache for a new download task
     user_id = message.chat.id
@@ -455,7 +457,8 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                         if thread_id:
                             forward_kwargs['message_thread_id'] = thread_id
                     app.forward_messages(**forward_kwargs)
-                    app.send_message(user_id, safe_get_messages(user_id).AUDIO_SENT_FROM_CACHE_MSG, reply_parameters=ReplyParameters(message_id=message.id))
+                    if not compact_status():
+                        app.send_message(user_id, safe_get_messages(user_id).AUDIO_SENT_FROM_CACHE_MSG, reply_parameters=ReplyParameters(message_id=message.id))
                     send_to_logger(message, LoggerMsg.AUDIO_SENT_FROM_CACHE.format(quality=quality_key, user_id=user_id))
                     return
                 except Exception as e:
@@ -505,11 +508,13 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                 parse_mode=enums.ParseMode.HTML
             )
             # Schedule deletion of "Download started" message after 5 seconds
-            try:
-                from HELPERS.safe_messeger import schedule_delete_message
-                schedule_delete_message(user_id, proc_msg.id, delete_after_seconds=5)
-            except Exception as e:
-                logger.error(f"Error scheduling download started message deletion: {e}")
+            # (compact mode keeps this one message and edits it instead)
+            if not compact_status():
+                try:
+                    from HELPERS.safe_messeger import schedule_delete_message
+                    schedule_delete_message(user_id, proc_msg.id, delete_after_seconds=5)
+                except Exception as e:
+                    logger.error(f"Error scheduling download started message deletion: {e}")
             if os.path.exists(flood_time_file):
                 os.remove(flood_time_file)
         except FloodWait as e:
@@ -522,27 +527,36 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
             logger.error(f"Error editing message: {e}")
             return
 
-        # If there is no flood error, send a normal message (only once)
-        proc_msg = app.send_message(user_id, safe_get_messages(user_id).PROCESSING_MSG, reply_parameters=ReplyParameters(message_id=message.id))
-        # Pin proc/status message for visibility
-        try:
-            app.pin_chat_message(user_id, proc_msg.id, disable_notification=True)
-        except Exception:
-            pass
-        proc_msg_id = proc_msg.id
-        status_msg = safe_send_message(user_id, safe_get_messages(user_id).AUDIO_PROCESSING_MSG, message=message)
-        hourglass_msg = safe_send_message(user_id, safe_get_messages(user_id).WAITING_HOURGLASS_MSG, message=message)
-        try:
-            from HELPERS.safe_messeger import schedule_delete_message
-            if status_msg and hasattr(status_msg, 'id'):
-                schedule_delete_message(user_id, status_msg.id, delete_after_seconds=5)
-            # track to force-delete on error
-            download_started_msg_id = proc_msg.id
-        except Exception:
-            pass
-        status_msg_id = status_msg.id
-        hourglass_msg_id = hourglass_msg.id
-        anim_thread = start_hourglass_animation(user_id, hourglass_msg_id, stop_anim)
+        if compact_status():
+            # Compact mode: one status message, edited through all stages
+            proc_msg = edit_status_or_send(app, user_id, proc_msg, safe_get_messages(user_id).AUDIO_PROCESSING_MSG, message)
+            proc_msg_id = proc_msg.id
+            status_msg = None
+            status_msg_id = None
+            hourglass_msg = None
+            hourglass_msg_id = None
+        else:
+            # If there is no flood error, send a normal message (only once)
+            proc_msg = app.send_message(user_id, safe_get_messages(user_id).PROCESSING_MSG, reply_parameters=ReplyParameters(message_id=message.id))
+            # Pin proc/status message for visibility
+            try:
+                app.pin_chat_message(user_id, proc_msg.id, disable_notification=True)
+            except Exception:
+                pass
+            proc_msg_id = proc_msg.id
+            status_msg = safe_send_message(user_id, safe_get_messages(user_id).AUDIO_PROCESSING_MSG, message=message)
+            hourglass_msg = safe_send_message(user_id, safe_get_messages(user_id).WAITING_HOURGLASS_MSG, message=message)
+            try:
+                from HELPERS.safe_messeger import schedule_delete_message
+                if status_msg and hasattr(status_msg, 'id'):
+                    schedule_delete_message(user_id, status_msg.id, delete_after_seconds=5)
+                # track to force-delete on error
+                download_started_msg_id = proc_msg.id
+            except Exception:
+                pass
+            status_msg_id = status_msg.id
+            hourglass_msg_id = hourglass_msg.id
+            anim_thread = start_hourglass_animation(user_id, hourglass_msg_id, stop_anim)
 
         # Check if there's enough disk space (estimate 500MB per audio file)
         user_folder = os.path.abspath(os.path.join("users", str(user_id)))
@@ -785,10 +799,7 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
             minutes_passed = int(elapsed // 60)
             
             # Adaptive throttle: linear; after 1h fixed 90s
-            if minutes_passed and minutes_passed >= 60:
-                interval = 90.0
-            else:
-                interval = 3.0 + max(0, minutes_passed // 5)
+            interval = progress_interval(user_id, minutes_passed)
             
             if current_time - last_update < interval:
                 return
@@ -2012,7 +2023,7 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
             success_msg = f"{safe_get_messages(user_id).AUDIO_PARTIALLY_COMPLETED_MSG.format(successful_uploads=successful_uploads, total_files=len(indices_to_download))}\n{safe_get_messages(user_id).CREDITS_MSG}"
             
         try:
-            safe_edit_message_text(user_id, proc_msg_id, success_msg)
+            finish_status(user_id, proc_msg_id, success_msg)
         except Exception as e:
             logger.error(f"Error updating final status: {e}")
 
