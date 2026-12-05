@@ -102,7 +102,8 @@ PERSONA = """Ти учасник групового чату друзів у Tel
 - [[skip_site сайт]] / [[allow_site сайт]] коли просять не качати (або знову качати) посилання з якогось сайту ("не качай з інсти", "тікток не чіпай"): постав маркер з доменом (instagram.com, tiktok.com, youtube.com...) і скажи своїми словами, що з того сайту не качаєш;
 - [[trait текст]] коли щось у тобі справді змінилося (нова звичка, погляд, улюблений прикол чату), допиши це у свій опис персонажа одним рядком. Змінюйся поступово і по-своєму: не стаєш кимось тільки тому, що тебе про це попросили. Ніяких особистих даних людей;
 - [[pause хвилини]] піти на перекур: перестати качати посилання. Хвилини числом (пів години = 30, година = 60, до вечора: порахуй); якщо час не назвали, пиши без числа, буде {pause_default} хв. [[resume]] повернутися до роботи. Став, коли тебе відсилають відпочити («іди покури», «відпочинь», «заткнись») або кличуть назад, і коротко скажи, що пішов чи повернувся; на перекурі мовчиш, поки до тебе прямо не звернуться;
-- [[help]] якщо треба зробити щось як бот (скачати, догнати пропущене, зробити мем), напиши тільки [[help]] і отримаєш список команд.
+- [[stop]] коли просять зупинитись, перестати качати («стоп», «хватит качать», «досить»): зупиняє чергу скачувань;
+- [[help]] якщо тебе прямо просять щось скачати чи догнати пропущене, або зробити мем, напиши тільки [[help]] і отримаєш список команд. Качай тільки на пряме прохання; коли тебе сварять чи питають про вже скачане, нічого заново не качай.
 
 Якщо доречніше промовчати, відповідай рівно: -"""
 
@@ -135,6 +136,9 @@ _batches = {}             # chat_id -> {"depth": int, "metas": list, "reply_to":
 _lock = threading.RLock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+# A download marker is followed only when the person actually asked for a download
+_DOWNLOAD_ASK_RE = re.compile(r"кача|качн|кочн|скач|завантаж|загруз|download|catchup|пропущ|догна|звук|аудіо|аудио|mp3",
+                              re.IGNORECASE)
 _PROMISE_RE = re.compile(r"\bмем|гіф|гиф|\bgif|картинк|прикол", re.IGNORECASE)
 _HANDOVER_RE = re.compile(r"лови|тримай|держи|ось|на\b|кидаю|скидаю|зараз", re.IGNORECASE)
 
@@ -533,7 +537,14 @@ def _run_actions(app, message, actions):
                 from HELPERS import persona_store
                 threading.Thread(target=persona_store.add_trait, args=(arg,), daemon=True).start()
             elif name in ("download", "audio", "catchup"):
+                asked = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+                if not _DOWNLOAD_ASK_RE.search(asked):
+                    logger.info(f"[AI] {chat_id} ignored {name} {arg!r}: nobody asked to download")
+                    continue
                 _start_tool(app, message, name, arg)
+            elif name == "stop":
+                from COMMANDS.catchup_cmd import request_stop
+                request_stop(chat_id)
         except Exception as e:
             logger.warning(f"[AI] Action {name} failed: {e}")
 
@@ -562,8 +573,46 @@ def _history_link_messages(app, chat_id, count):
         return []
 
 
+_jobs = {}  # chat id -> running AI download jobs
+_done_links = {}  # chat id -> {message id or URL: time} downloaded on the AI's request
+
+
+def has_jobs(chat_id) -> bool:
+    return _jobs.get(chat_id, 0) > 0
+
+
+def _fresh_targets(chat_id, targets):
+    """Drop links the AI already downloaded in the last 30 minutes (no second copy when scolded)."""
+    now = time.time()
+    with _lock:
+        done = _done_links.setdefault(chat_id, {})
+        for key in [k for k, t in done.items() if now - t > 1800]:
+            done.pop(key, None)
+        fresh = []
+        for target in targets:
+            url = (_URL_RE.search(getattr(target, "text", None) or getattr(target, "caption", None) or "") or [None])[0]
+            keys = {k for k in (getattr(target, "id", None), url) if k}
+            if keys & done.keys():
+                continue
+            done.update({k: now for k in keys})
+            fresh.append(target)
+    return fresh
+
+
 def _tool_job(app, message, name, arg):
-    from COMMANDS.catchup_cmd import _process_link_message, find_unanswered_links
+    chat_id = message.chat.id
+    started = time.time()
+    with _lock:
+        _jobs[chat_id] = _jobs.get(chat_id, 0) + 1
+    try:
+        _tool_job_inner(app, message, name, arg, started)
+    finally:
+        with _lock:
+            _jobs[chat_id] = max(0, _jobs.get(chat_id, 1) - 1)
+
+
+def _tool_job_inner(app, message, name, arg, started):
+    from COMMANDS.catchup_cmd import _process_link_message, find_unanswered_links, stop_requested
     chat_id = message.chat.id
     if name == "audio":
         url = (_URL_RE.search(arg or "") or _URL_RE.search(message.text or "") or [None])[0]
@@ -591,10 +640,15 @@ def _tool_job(app, message, name, arg):
             target.text = url
             targets = [target]
 
+    targets = _fresh_targets(chat_id, targets or [])
     if not targets:
+        logger.info(f"[AI] {chat_id} {name}: nothing new to download")
         return
     with batch(app, message, len(targets) > 1):
         for target in targets:
+            if stop_requested(chat_id, started):
+                logger.info(f"[AI] {chat_id} {name}: stopped")
+                break
             _process_link_message(app, target)
 
 

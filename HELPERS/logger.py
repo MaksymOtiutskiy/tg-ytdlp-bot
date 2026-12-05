@@ -139,8 +139,46 @@ def send_error_to_user(message, msg, url: str = None):
         msg_with_id = f"{message.chat.first_name} - {user_id}\n \n{msg}"
     # Send to LOG_EXCEPTION channel for error tracking
     safe_send_message(Config.LOG_EXCEPTION, msg_with_id, parse_mode=enums.ParseMode.HTML)
+    # Groups get one short line instead of the technical report
+    if isinstance(user_id, int) and user_id < 0:
+        msg = group_error_text(user_id, msg)
+        if not msg:
+            return
+        safe_send_message(user_id, msg, message=message)
+        return
     # Send to user
     safe_send_message(user_id, msg, parse_mode=enums.ParseMode.HTML, message=message)
+
+
+_GROUP_ERRORS = (
+    (("Sign in to confirm", "not a bot", "SIGN_IN_REQUIRED"),
+     {"uk": "😕 YouTube не пускає сервер без входу в акаунт, це відео зараз не скачаю.",
+      "ru": "😕 YouTube не пускает сервер без входа в аккаунт, это видео сейчас не скачаю.",
+      "en": "😕 YouTube wants a signed-in account from this server, can't download this one now."}),
+    (("Private video", "login required", "HTTP Error 401", "HTTP_401", "requires authentication"),
+     {"uk": "🔒 Відео закрите або потрібен вхід в акаунт.", "ru": "🔒 Видео закрыто или нужен вход в аккаунт.",
+      "en": "🔒 The video is private or needs a login."}),
+    (("Video unavailable", "has been removed", "VIDEO_UNAVAILABLE", "HTTP Error 404"),
+     {"uk": "🚫 Відео недоступне або видалене.", "ru": "🚫 Видео недоступно или удалено.",
+      "en": "🚫 The video is unavailable or removed."}),
+    (("Unsupported URL", "UNSUPPORTED_URL"), None),  # nothing to say about a link that is not a video
+)
+
+
+def group_error_text(chat_id, msg) -> str:
+    """One short line for a group chat (its language), or "" to stay silent."""
+    text = str(msg or "")
+    try:
+        from CONFIG.LANGUAGES.language_router import language_router
+        lang = language_router.get_user_language(chat_id) or "uk"
+    except Exception:
+        lang = "uk"
+    lang = {"ua": "uk"}.get(lang, lang)
+    for needles, texts in _GROUP_ERRORS:
+        if any(n.lower() in text.lower() for n in needles):
+            return (texts or {}).get(lang) or (texts or {}).get("en", "")
+    return {"uk": "⚠️ Не вийшло скачати це відео.", "ru": "⚠️ Не получилось скачать это видео."}.get(
+        lang, "⚠️ Couldn't download this video.")
 
 # Log error message to LOG_EXCEPTION channel (without sending to user)
 def log_error_to_channel(message, msg, url: str = None):

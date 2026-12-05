@@ -224,8 +224,10 @@ if _allowed_groups:
     app.on_message(filters.group & filters.command("list"))(_wrap_group(lambda a, m: list_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command("cookies_from_browser"))(_wrap_group(lambda a, m: cookies_from_browser(a, m) if _is_allowed_group(m) else None))
     # /catchup [N]: re-check recent messages for links the bot missed (admins only)
-    from COMMANDS.catchup_cmd import catchup_command
+    from COMMANDS.catchup_cmd import catchup_command, stop_command
     app.on_message(filters.group & filters.command("catchup"))(_wrap_group(lambda a, m: catchup_command(a, m) if _is_allowed_group(m) else None))
+    # /stop: stop queued downloads (catch-up, downloads the AI started)
+    app.on_message(filters.group & filters.command("stop"), group=-1)(_wrap_group(lambda a, m: stop_command(a, m) if _is_allowed_group(m) else None))
     # /pause [30|2h|1d] and /resume: stop / restart downloading links in the group ("smoke break")
     from HELPERS.group_helpers import pause_command
     # /menu: the bot's own settings with buttons

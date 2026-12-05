@@ -21,6 +21,39 @@ _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _MEDIA_ATTRS = ("video", "audio", "photo", "document", "animation", "voice", "video_note")
 _running = set()
 _running_lock = threading.Lock()
+_stop_at = {}  # chat id -> time a stop was asked ("стоп", /stop, smoke break)
+
+
+def request_stop(chat_id):
+    """Stop queued downloads in this chat (catch-up and downloads the AI started)."""
+    import time
+    _stop_at[chat_id] = time.time()
+    logger.info(f"[STOP] chat {chat_id}: queued downloads stopped")
+
+
+def stop_requested(chat_id, since) -> bool:
+    """True if a stop was asked after `since`, or the chat went on a smoke break."""
+    if _stop_at.get(chat_id, 0) >= since:
+        return True
+    try:
+        from HELPERS.group_helpers import is_group_paused
+        return bool(is_group_paused(chat_id))
+    except Exception:
+        return False
+
+
+def stop_command(app, message):
+    """/stop: stop queued downloads in the group."""
+    chat_id = message.chat.id
+    busy = chat_id in _running
+    request_stop(chat_id)
+    try:
+        from HELPERS.ai_buddy import has_jobs
+        busy = busy or has_jobs(chat_id)
+    except Exception:
+        pass
+    text = "⏹ Зупинив, далі не качаю." if busy else "⏹ Зараз нічого не качаю."
+    safe_send_message(chat_id, text, message=message)
 
 
 def _msg(chat_id, key, default, **kwargs):
@@ -135,8 +168,13 @@ def _run(app, message, count):
             return
         # Batch: the AI buddy gives (at most) one summary for all these videos, not a comment on each
         from HELPERS.ai_buddy import batch
+        import time
+        started = time.time()
         with batch(app, message, len(pending) > 1):
             for index, msg in enumerate(pending, 1):
+                if stop_requested(chat_id, started):
+                    logger.info(f"[CATCHUP] chat={chat_id} stopped at {index}/{len(pending)}")
+                    break
                 if status_id:
                     safe_edit_message_text(chat_id, status_id, _msg(chat_id, "CATCHUP_PROGRESS_MSG",
                                                                     "🔄 Missed links: {done}/{total}", done=index, total=len(pending)))
