@@ -1,0 +1,29 @@
+# Render Blueprint: free web service running the bot in light mode.
+# Secrets are entered in the Render dashboard (sync: false), never committed.
+# See docs/RENDER.md for details.
+services:
+  - type: web
+    name: tg-ytdlp-bot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    autoDeploy: true
+    envVars:
+      - key: LIGHT_MODE
+        value: "1"
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_NAME
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: LOG_GROUP
+        sync: false
+      - key: ALLOWED_GROUP
+        sync: false
+      - key: DEFAULT_LANGUAGE
+        value: en
