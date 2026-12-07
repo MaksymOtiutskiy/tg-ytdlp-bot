@@ -21,7 +21,7 @@ _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 _MEDIA_ATTRS = ("video", "audio", "photo", "document", "animation", "voice", "video_note")
 _running = set()
 _running_lock = threading.Lock()
-_stop_at = {}  # chat id -> time a stop was asked ("стоп", /stop, smoke break)
+_stop_at = {}  # chat id -> time a stop was asked ("stop" in words, /stop, smoke break)
 
 
 def request_stop(chat_id):
@@ -52,7 +52,7 @@ def stop_command(app, message):
         busy = busy or has_jobs(chat_id)
     except Exception:
         pass
-    text = "⏹ Зупинив, далі не качаю." if busy else "⏹ Зараз нічого не качаю."
+    text = _msg(chat_id, "STOP_DONE_MSG" if busy else "STOP_IDLE_MSG", "⏹")
     safe_send_message(chat_id, text, message=message)
 
 

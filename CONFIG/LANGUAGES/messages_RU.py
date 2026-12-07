@@ -2223,3 +2223,22 @@ class Messages(object):
     GROUP_RESUMED_MSG = "▶️ Снова в деле: ссылки качаются."
     GROUP_LINKS_ON_MSG = "🔗 Ссылки здесь качаются. /links off: только болтать, без скачивания."
     GROUP_LINKS_OFF_MSG = "🔕 Ссылки здесь не качаются, бот только болтает. /links on: снова качать."
+
+    # AI-агент, /stop, ошибки скачивания в группах
+    STOP_DONE_MSG = "⏹ Остановил, дальше не качаю."
+    STOP_IDLE_MSG = "⏹ Сейчас ничего не качаю."
+    AGENT_TRYING_MSG = "🔧 Стандартно не вышло, пробую иначе…"
+    AGENT_GAVE_UP_MSG = "Не вышло, хоть я и старался 🙃"
+    AGENT_NEW_RECIPE_MSG = "🧪 Агент записал новый рецепт\n{recipe}"
+    AGENT_RECIPE_MSG = "#{id} {site} ✅{ok} ❌{fail}\n  проблема: {problem}\n  шаги: {steps}"
+    AGENT_RECIPE_NOTE_MSG = "\n  заметка: {note}"
+    AGENT_RECIPES_MSG = "🧪 Рецепты агента:\n\n{recipes}"
+    AGENT_RECIPES_EMPTY_MSG = "🧪 Агент ещё ничего не записал."
+    AGENT_RECIPE_DELETED_MSG = "🗑 Удалил."
+    AGENT_RECIPE_NOT_FOUND_MSG = "Нет такого рецепта."
+    AGENT_SANDBOX_OFF_MSG = "\n\n(песочница Python недоступна)"
+    ERROR_PRIVATE_PHRASES = ["🔒 Видео закрыто, его видят только автор и друзья. Откроют, и я скачаю."]
+    ERROR_REMOVED_PHRASES = ["🚫 Похоже, видео удалили или заблокировали. Есть другая ссылка? Скачаю."]
+    ERROR_LOGIN_PHRASES = ["😅 Этот ролик сайт мне сейчас не отдаёт. Попробуйте через часок, а остальные ссылки кидайте, качаю.",
+                           "🙈 Упёрлись и не отдают именно это видео. Попробую позже, остальное качаю как обычно."]
+    ERROR_OTHER_PHRASES = ["⚠️ Это видео не поддалось. Киньте ещё раз через минуту или другую ссылку, попробую снова."]

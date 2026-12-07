@@ -150,7 +150,8 @@ def send_error_to_user(message, msg, url: str = None):
             try:
                 from HELPERS import agent
                 if agent.start_failure(message, url_str, plain, user_error_text(user_id, msg, url_str, use_ai=False)):
-                    safe_send_message(user_id, "🔧 Стандартно не вийшло, пробую інакше…", message=message)
+                    from CONFIG.messages import safe_get_messages
+                    safe_send_message(user_id, safe_get_messages(user_id).AGENT_TRYING_MSG, message=message)
                     return
             except Exception as e:
                 logger.warning(f"[AGENT] not started: {e}")
@@ -162,37 +163,17 @@ def send_error_to_user(message, msg, url: str = None):
     safe_send_message(user_id, msg, parse_mode=enums.ParseMode.HTML, message=message)
 
 
-# (kind, needles in the error, reason for the AI). Checked in order on the error part of the report.
+# (kind, needles in the error, reason for the AI: a name in HELPERS/ai_prompts.py). Checked in order.
 _ERROR_KINDS = (
     ("unsupported", ("Unsupported URL", "UNSUPPORTED_URL"), None),  # a link that is not a video: stay silent
     ("private", ("Private video", "PRIVATE_VIDEO", "This account is private"),
-     "відео приватне, його бачать тільки автор і його друзі"),
+     "REASON_PRIVATE"),
     ("removed", ("Video unavailable", "has been removed", "VIDEO_UNAVAILABLE", "HTTP Error 404", "not available in your country"),
-     "відео видалене, заблоковане або недоступне в цій країні"),
+     "REASON_REMOVED"),
     ("login", ("Sign in to confirm", "not a bot", "SIGN_IN_REQUIRED", "login required", "log in", "HTTP Error 401",
                "HTTP_401", "HTTP Error 403", "HTTP_403", "requires authentication", "rate-limit", "cookies", "confirm your age", "age-restricted", "inappropriate"),
-     "сайт зараз не віддає це відео боту без входу в акаунт (часто минає за годину-дві)"),
+     "REASON_LOGIN"),
 )
-
-_PHRASES = {
-    "private": {"uk": ["🔒 Відео закрите, його бачать тільки автор і друзі. Відкриють, і я скачаю."],
-                "ru": ["🔒 Видео закрыто, его видят только автор и друзья. Откроют, и я скачаю."],
-                "en": ["🔒 That video is private. If it goes public, I'll grab it."]},
-    "removed": {"uk": ["🚫 Схоже, відео видалили або заблокували. Є інше посилання? Скачаю."],
-                "ru": ["🚫 Похоже, видео удалили или заблокировали. Есть другая ссылка? Скачаю."],
-                "en": ["🚫 Looks like the video was removed or blocked. Got another link?"]},
-    "login": {"uk": ["😅 Цей ролик сайт мені зараз не віддає. Спробуйте за годинку, а інші посилання кидайте, качаю.",
-                     "🙈 Тут вперлись і не віддають саме це відео. Не здаюсь: спробую пізніше, решту качаю як завжди.",
-                     "😤 Сайт сьогодні жадібний на це відео. Киньте ще раз трохи згодом або інше посилання."],
-              "ru": ["😅 Этот ролик сайт мне сейчас не отдаёт. Попробуйте через часок, а остальные ссылки кидайте, качаю.",
-                     "🙈 Упёрлись и не отдают именно это видео. Попробую позже, остальное качаю как обычно."],
-              "en": ["😅 The site won't hand this one over right now. Try again in an hour; other links work fine."]},
-    "other": {"uk": ["⚠️ Це відео не піддалося. Киньте ще раз за хвилину або інше посилання, спробую знову.",
-                     "😬 З цим відео щось не склалось. Спробуйте ще раз трохи згодом."],
-              "ru": ["⚠️ Это видео не поддалось. Киньте ещё раз через минуту или другую ссылку, попробую снова."],
-              "en": ["⚠️ This one didn't work out. Send it again in a minute or try another link."]},
-}
-
 
 def error_kind(msg) -> tuple:
     """(kind, reason) for a download error report; the instructions above the divider are ignored."""
@@ -200,10 +181,11 @@ def error_kind(msg) -> tuple:
     if "Error Code:" in text:
         text = text[text.index("Error Code:"):]
     low = text.lower()
+    from HELPERS import ai_prompts
     for kind, needles, reason in _ERROR_KINDS:
         if any(n.lower() in low for n in needles):
-            return kind, reason
-    return "other", "щось пішло не так при скачуванні"
+            return kind, getattr(ai_prompts, reason) if reason else None
+    return "other", ai_prompts.REASON_OTHER
 
 
 def user_error_text(chat_id, msg, url: str = "", use_ai: bool = True) -> str:
@@ -220,14 +202,9 @@ def user_error_text(chat_id, msg, url: str = "", use_ai: bool = True) -> str:
                 return text
         except Exception as e:
             logger.info(f"[USER-ERROR] AI reply failed: {e}")
-    try:
-        from CONFIG.LANGUAGES.language_router import language_router
-        lang = language_router.get_user_language(chat_id) or "uk"
-    except Exception:
-        lang = "uk"
-    lang = {"ua": "uk"}.get(lang, lang)
-    phrases = _PHRASES[kind]
-    return random.choice(phrases.get(lang) or phrases["en"])
+    from CONFIG.messages import safe_get_messages
+    phrases = getattr(safe_get_messages(chat_id), f"ERROR_{kind.upper()}_PHRASES", None) or [""]
+    return random.choice(list(phrases))
 
 
 def group_error_text(chat_id, msg) -> str:

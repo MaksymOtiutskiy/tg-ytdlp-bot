@@ -26,7 +26,9 @@ import time
 from CONFIG.config import Config
 from HELPERS.logger import logger
 
-TRAITS_HEADING = "Як я змінююсь (дописую сам):"
+# heading above the traits the bot adds; AI_TRAITS_HEADING keeps an existing document's own heading
+TRAITS_HEADING = os.environ.get("AI_TRAITS_HEADING") or getattr(Config, "AI_TRAITS_HEADING", None) or \
+    "How I change (I add these myself):"
 _DOC_SCOPE = "https://www.googleapis.com/auth/documents"
 _FILE_CANDIDATES = ("/etc/secrets/ai_persona.txt", "CONFIG/ai_persona.txt")
 _SA_FILE_CANDIDATES = ("/etc/secrets/google_service_account.json", "CONFIG/google_service_account.json")

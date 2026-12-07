@@ -2222,3 +2222,21 @@ Use:
     GROUP_RESUMED_MSG = "▶️ Back to work: links are downloaded again."
     GROUP_LINKS_ON_MSG = "🔗 Links are downloaded here. /links off: only chat, no downloads."
     GROUP_LINKS_OFF_MSG = "🔕 Links are not downloaded here, the bot only chats. /links on to turn downloads back on."
+
+    # AI agent, /stop, download errors in groups
+    STOP_DONE_MSG = "⏹ Stopped, not downloading anything else."
+    STOP_IDLE_MSG = "⏹ Nothing is downloading right now."
+    AGENT_TRYING_MSG = "🔧 The usual way didn't work, trying something else…"
+    AGENT_GAVE_UP_MSG = "Didn't work out, though I tried 🙃"
+    AGENT_NEW_RECIPE_MSG = "🧪 The agent saved a new recipe\n{recipe}"
+    AGENT_RECIPE_MSG = "#{id} {site} ✅{ok} ❌{fail}\n  problem: {problem}\n  steps: {steps}"
+    AGENT_RECIPE_NOTE_MSG = "\n  note: {note}"
+    AGENT_RECIPES_MSG = "🧪 Agent recipes:\n\n{recipes}"
+    AGENT_RECIPES_EMPTY_MSG = "🧪 The agent hasn't saved anything yet."
+    AGENT_RECIPE_DELETED_MSG = "🗑 Deleted."
+    AGENT_RECIPE_NOT_FOUND_MSG = "No such recipe."
+    AGENT_SANDBOX_OFF_MSG = "\n\n(Python sandbox unavailable)"
+    ERROR_PRIVATE_PHRASES = ["🔒 That video is private. If it goes public, I'll grab it."]
+    ERROR_REMOVED_PHRASES = ["🚫 Looks like the video was removed or blocked. Got another link?"]
+    ERROR_LOGIN_PHRASES = ["😅 The site won't hand this one over right now. Try again in an hour; other links work fine."]
+    ERROR_OTHER_PHRASES = ["⚠️ This one didn't work out. Send it again in a minute or try another link."]

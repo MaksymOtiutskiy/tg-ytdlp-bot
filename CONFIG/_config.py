@@ -274,7 +274,12 @@ class Config(object):
     AI_MAX_TOKENS = 2000
     AI_COMMENT_PROBABILITY = 0.3      # chance to comment on a video it sent (0..1)
     AI_COMMENT_COOLDOWN = 120         # seconds between unprompted video comments in a chat
-    AI_REACT_PROBABILITY = 0.1        # chance to consider a reaction/sticker on an ordinary message
+    AI_REACT_PROBABILITY = 0.1        # base chance that an ordinary message makes it glance at the chat later
+    AI_GLANCE_DELAY = "20-150"        # seconds until such a glance (shorter while it is attentive)
+    AI_QUIET_HOURS = None             # e.g. "1-8": no unprompted glances in these hours
+    AI_TYPING_CPS = 12                # typing speed: pause before a reply is sent (0 = none)
+    AI_LANGUAGE = None                # fallback language of the persona (default DEFAULT_LANGUAGE)
+    AI_TRAITS_HEADING = None          # heading above the traits it adds to its persona
     AI_CONVERSATION_MINUTES = 5       # after a mention, keep listening to the chat this long
     AI_CONVERSATION_COOLDOWN = 90     # in a conversation, not addressed: at most one reply per N seconds
     AI_MEMBER_NAMES = None            # names people use for each other ("Max,Ann"): such messages are not for the bot
@@ -295,6 +300,11 @@ class Config(object):
     STT_MODEL = None                  # e.g. whisper-large-v3-turbo
     STT_LANGUAGE = None               # optional hint, e.g. "uk"
     STT_REPLY = True                  # reply to a voice message with its text
+    TTS_VOICE = None                  # voice replies: e.g. uk-UA-OstapNeural (edge-tts); None = by language
+    TTS_BASE_URL = None               # OpenAI-compatible speech API instead of edge-tts
+    TTS_API_KEY = None
+    TTS_MODEL = None
+    CIRCLE_IMAGE = None               # picture for round video messages (default: the bot's profile photo)
     #######################################################
     # Dashboard configuration
     DASHBOARD_PORT = 5555
