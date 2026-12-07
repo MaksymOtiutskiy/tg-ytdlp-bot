@@ -72,6 +72,12 @@ def add_pot_to_ytdl_opts(ytdl_opts: dict, url: str) -> dict:
     """
     # YouTube player client that gets through from this address without cookies (HELPERS/yt_probe.py)
     if is_youtube_url(url):
+        # JS runtime for the YouTube n/sig challenge (without it only images/storyboards are left)
+        try:
+            from HELPERS import js_runtime
+            js_runtime.apply(ytdl_opts)
+        except Exception as e:
+            logger.warning(f"[JS-RUNTIME] apply failed: {e}")
         try:
             from HELPERS import yt_probe
             yt_probe.apply(ytdl_opts)
@@ -249,7 +255,19 @@ def build_cli_extractor_args(url: str) -> list[str]:
     """
     Build yt-dlp CLI args (--extractor-args) with PO token support.
     Returns ["--extractor-args", VALUE] or an empty list when not needed.
+    For YouTube URLs the JS runtime options (--js-runtimes ...) are prepended.
     """
+    js_args = []
+    if is_youtube_url(url):
+        try:
+            from HELPERS import js_runtime
+            js_args = js_runtime.cli_args()
+        except Exception as e:
+            logger.warning(f"[JS-RUNTIME] cli args failed: {e}")
+    return js_args + _build_cli_extractor_args(url)
+
+
+def _build_cli_extractor_args(url: str) -> list[str]:
     try:
         # Check enablement and domain
         if not getattr(Config, 'YOUTUBE_POT_ENABLED', False):

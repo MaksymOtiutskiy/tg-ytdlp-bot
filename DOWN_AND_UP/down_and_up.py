@@ -773,6 +773,9 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
             elif os.path.exists(user_cookie_path):
                 ydl_opts['cookiefile'] = user_cookie_path
                 logger.info(f"Using cookies from user directory: {user_cookie_path}")
+            if is_youtube_url(url):
+                from HELPERS import js_runtime
+                js_runtime.apply(ydl_opts)
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 pre_info = ydl.extract_info(url, download=False)
             # Normalize to dict and check None

@@ -1,3 +1,7 @@
+# Deno binary for yt-dlp's YouTube challenge solver (copied into the image below)
+ARG DENO_VERSION=2.5.6
+FROM denoland/deno:bin-${DENO_VERSION} AS deno
+
 FROM python:3.10-slim
 
 ARG TZ=Europe/Kyiv
@@ -29,6 +33,10 @@ RUN git clone https://github.com/aliftype/amiri.git /tmp/amiri \
     && cp /tmp/amiri/fonts/*.ttf /usr/share/fonts/truetype/amiri/ \
     && fc-cache -fv \
     && rm -rf /tmp/amiri
+
+# Deno: JavaScript runtime for yt-dlp's YouTube n/sig challenge solver (yt-dlp-ejs).
+# Without a JS runtime YouTube only offers images/storyboards, so downloads fail.
+COPY --from=deno /deno /usr/local/bin/deno
 
 WORKDIR /app
 

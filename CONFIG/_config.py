@@ -141,6 +141,12 @@ class Config(object):
     YOUTUBE_POT_BASE_URL = "http://bgutil-provider:4416"
     # Disable innertube if tokens stop working
     YOUTUBE_POT_DISABLE_INNERTUBE = False
+    # JavaScript runtime(s) yt-dlp may use to solve YouTube's n/sig challenge (HELPERS/js_runtime.py).
+    # None = enable deno, node (>= 22), quickjs and bun; yt-dlp uses the first one that is installed.
+    # Example: "node" or "deno:/usr/local/bin/deno"
+    YTDLP_JS_RUNTIMES = None
+    # Remote solver scripts yt-dlp may fetch when the yt-dlp-ejs package is missing, e.g. "ejs:github"
+    YTDLP_REMOTE_COMPONENTS = None
     ###########################################################
     #        STOP FILL IN YOUR CUSTOM VALUES HERE
     ###########################################################

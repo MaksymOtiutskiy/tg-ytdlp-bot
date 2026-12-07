@@ -33,6 +33,11 @@ def _try(client, url) -> str:
     if client:
         opts["extractor_args"] = {"youtube": {"player_client": [client]}}
     try:
+        from HELPERS import js_runtime
+        js_runtime.apply(opts)
+    except Exception:
+        pass
+    try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
         formats = [f for f in (info or {}).get("formats") or []
