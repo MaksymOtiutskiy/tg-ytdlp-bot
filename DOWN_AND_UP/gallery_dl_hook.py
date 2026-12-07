@@ -141,12 +141,40 @@ def _apply_config(config: dict, user_id=None):
             _gdl_set(section, key, value)
 
 
+def _is_twitter_url(url: str) -> bool:
+    """Exact dot-boundary Twitter/X host check (twitter.com, x.com and their subdomains)."""
+    try:
+        from urllib.parse import urlparse
+        hostname = (urlparse(url).hostname or '').lower()
+    except Exception:
+        return False
+    if hostname in ('twitter.com', 'x.com'):
+        return True
+    return hostname.endswith('.twitter.com') or hostname.endswith('.x.com')
+
+
+def _apply_twitter_extras(url: str, config: dict) -> dict:
+    """
+    Twitter/X: descend into quoted tweets (extractor.twitter.quoted). A quote tweet
+    without media of its own otherwise yields no results and /img downloads 0 items.
+    """
+    if _is_twitter_url(url):
+        extractor = config.setdefault("extractor", {})
+        twitter = extractor.get("twitter")
+        if not isinstance(twitter, dict):
+            twitter = {}
+        twitter.setdefault("quoted", True)
+        extractor["twitter"] = twitter
+    return config
+
+
 def _prepare_user_cookies_and_proxy(url: str, user_id, use_proxy: bool, config: dict):
     messages = safe_get_messages(user_id)
     """
     Fill cookies/proxy into config['extractor'] according to your logic.
     Also applies user's compatible yt-dlp arguments to gallery-dl.
     """
+    config = _apply_twitter_extras(url, config)
     if user_id is None:
         return config
 

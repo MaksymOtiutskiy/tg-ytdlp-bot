@@ -851,6 +851,13 @@ def image_command(app, message):
     except Exception:
         user_tags = []
         user_tags_text = ''
+    # Twitter embed mirrors (vxtwitter.com, fixupx.com, fxtwitter.com, twittpr.com) ->
+    # twitter.com: gallery-dl's twitter extractor does not know the mirror hosts
+    try:
+        from URL_PARSERS.normalizer import resolve_twitter_mirror_url
+        url = resolve_twitter_mirror_url(url)
+    except Exception as _tm_err:
+        logger.warning(f"[IMG] Twitter mirror normalization skipped: {_tm_err}")
     # Normalize tags: remove duplicates while preserving order
     def _dedupe_tags_text(tags_text: str) -> str:
         try:

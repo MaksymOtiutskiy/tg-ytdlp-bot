@@ -5502,8 +5502,12 @@ def ask_quality_menu(app, message, url, tags, playlist_start_index=1, cb=None, d
         # If this looks like a non-video URL, try gallery-dl fallback first
         try:
             emsg = str(e)
+            # Also the yt-dlp errors gallery-dl can do better on (e.g. Instagram posts that
+            # yt-dlp only serves to logged-in users); never for YouTube (yt-dlp only)
+            from HELPERS.fallback_helper import should_fallback_to_gallery_dl
             if (
-                safe_get_messages(user_id).ALWAYS_ASK_NO_VIDEOS_FOUND_IN_PLAYLIST_MSG in emsg
+                should_fallback_to_gallery_dl(emsg, url)
+                or safe_get_messages(user_id).ALWAYS_ASK_NO_VIDEOS_FOUND_IN_PLAYLIST_MSG in emsg
                 or safe_get_messages(user_id).ALWAYS_ASK_UNSUPPORTED_URL_MSG in emsg
                 or safe_get_messages(user_id).ALWAYS_ASK_NO_VIDEO_COULD_BE_FOUND_MSG in emsg
                 or safe_get_messages(user_id).ALWAYS_ASK_NO_VIDEO_FOUND_MSG in emsg

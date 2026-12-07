@@ -27,6 +27,18 @@ def video_url_extractor(app, message):
     messages = safe_get_messages(message.chat.id)
     global active_downloads
     user_id = message.chat.id
+
+    # Twitter embed mirrors (vxtwitter, fixupx, ...) and Facebook share / fb.watch links:
+    # yt-dlp knows neither, so swap in the canonical URL before anything parses the text
+    try:
+        from URL_PARSERS.normalizer import resolve_redirect_links_in_text
+        if message.text:
+            resolved_text = resolve_redirect_links_in_text(message.text)
+            if resolved_text != message.text:
+                logger.info(f"[URL] resolved redirect link: '{message.text}' -> '{resolved_text}'")
+                message.text = resolved_text
+    except Exception as _resolve_e:
+        logger.warning(f"[URL] redirect link resolution skipped: {_resolve_e}")
     user_dir = os.path.join("users", str(user_id))
     
     # Create user directory (subscription already checked in url_distractor)

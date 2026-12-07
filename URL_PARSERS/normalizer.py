@@ -138,3 +138,105 @@ def strip_range_from_url(url: str) -> str:
         logger.info(f"strip_range_from_url: '{original_url}' -> '{result}'")
     return result
 
+
+TWITTER_MIRROR_HOSTS = {
+    'vxtwitter.com': 'twitter.com',
+    'www.vxtwitter.com': 'www.twitter.com',
+    'fixupx.com': 'twitter.com',
+    'www.fixupx.com': 'www.twitter.com',
+    'fxtwitter.com': 'twitter.com',
+    'www.fxtwitter.com': 'www.twitter.com',
+    'twittpr.com': 'twitter.com',
+    'www.twittpr.com': 'www.twitter.com',
+}
+
+
+def resolve_twitter_mirror_url(url: str) -> str:
+    """Map Twitter/X embed-mirror hosts (vxtwitter.com, fixupx.com, fxtwitter.com,
+    twittpr.com) to canonical twitter.com hosts without changing the rest of the URL:
+    neither gallery-dl nor yt-dlp recognise the mirror hosts.
+
+    api.fxtwitter.com (the JSON API host) is intentionally not included. Hosts are
+    matched exactly, so lookalike hosts stay untouched. Any failure returns the URL.
+    """
+    if not isinstance(url, str) or not url:
+        return url
+    try:
+        parsed = urlparse(url)
+        hostname = (parsed.hostname or '').lower()
+        replacement = TWITTER_MIRROR_HOSTS.get(hostname)
+        if replacement is None:
+            return url
+        authority = parsed.netloc
+        userinfo, separator, hostport = authority.rpartition('@')
+        _host, colon, port = hostport.partition(':')
+        new_authority = (userinfo + separator if separator else '') + replacement + colon + port
+        result = url.replace(authority, new_authority, 1)
+        logger.info(f"resolve_twitter_mirror_url: '{url}' -> '{result}'")
+        return result
+    except ValueError:
+        return url
+
+
+def resolve_facebook_share_url(url: str) -> str:
+    """Resolve Facebook /share/v/, /share/r/, /share/<id>/ and fb.watch redirect links
+    to the canonical video URL (facebook.com/watch?v=<id>, /<user>/videos/<id>/,
+    /reel/<id>), which yt-dlp can extract; the share links themselves are
+    'Unsupported URL'.
+
+    Returns the original URL for anything else or when the redirect cannot be
+    followed (timeout, network error, JS-only redirect, login wall).
+    """
+    if not isinstance(url, str) or not url:
+        return url
+    try:
+        parsed = urlparse(url)
+        netloc = (parsed.hostname or '').lower()
+        is_fb = netloc == 'facebook.com' or netloc.endswith('.facebook.com')
+        is_fb_watch = netloc in ('fb.watch', 'www.fb.watch')
+        if not ((is_fb and '/share/' in (parsed.path or '')) or is_fb_watch):
+            return url
+
+        import requests
+        resp = requests.head(
+            url,
+            allow_redirects=True,
+            timeout=6,
+            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
+        )
+        final_url = resp.url
+        if not final_url or final_url == url:
+            return url
+
+        # Accept only a Facebook URL that is no longer a share link (and not a login wall)
+        final_parsed = urlparse(final_url)
+        final_host = (final_parsed.hostname or '').lower()
+        final_path = final_parsed.path or ''
+        if ((final_host == 'facebook.com' or final_host.endswith('.facebook.com'))
+                and '/share/' not in final_path and not final_path.startswith('/login')):
+            logger.info(f"resolve_facebook_share_url: '{url}' -> '{final_url}'")
+            return final_url
+        return url
+    except Exception as e:
+        logger.debug(f"resolve_facebook_share_url: could not resolve '{url}': {e}")
+        return url
+
+
+def resolve_redirect_links_in_text(text: str) -> str:
+    """Replace Twitter mirror and Facebook share links in a message text with the
+    URLs the downloaders understand (the rest of the text, ranges and tags kept)."""
+    if not isinstance(text, str) or not text:
+        return text
+
+    def _sub(match):
+        link = match.group(0)
+        new = resolve_twitter_mirror_url(link)
+        if new == link:
+            new = resolve_facebook_share_url(link)
+        return new
+
+    try:
+        return re.sub(r'https?://(?:[\w-]+\.)*(?:vxtwitter|fixupx|fxtwitter|twittpr|facebook)\.com/[^\s\*#]*'
+                      r'|https?://(?:www\.)?fb\.watch/[^\s\*#]*', _sub, text)
+    except Exception:
+        return text

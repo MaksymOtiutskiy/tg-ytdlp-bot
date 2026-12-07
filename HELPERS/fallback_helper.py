@@ -40,7 +40,13 @@ def should_fallback_to_gallery_dl(error_message: str, url: str) -> bool:
         "too many requests",
         "rate limit exceeded",
         "quota exceeded",
-        
+        # yt-dlp wants a login (Instagram "rate-limit reached or login required",
+        # "only available for registered users"): gallery-dl often still gets the media
+        "only available for registered users",
+        "cookies for the authentication",
+        "cookies-from-browser",
+        "use --cookies",
+
         # Content/format errors
         "no videos found in playlist",
         "unsupported url",
