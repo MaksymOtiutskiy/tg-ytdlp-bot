@@ -142,6 +142,7 @@ there is no default provider. In allowed groups it:
 | `GIPHY_API_KEY`, `GIPHY_RATING` | GIF search (developers.giphy.com, API key, not SDK); rating `g`/`pg`/`pg-13`/`r` (default `r`) |
 | `IMGFLIP_API_KEY` | captioned memes (imgflip.com/api, free account) |
 | `AI_ENABLED` | `0` switches it off without removing the key |
+| `CAPTION_EDITOR` | `1`: in private chats a text reply to a video re-sends it with that text as the caption (upstream behaviour); default off, a reply is a remark the persona reads |
 
 Keep a character built from real chats out of git. The prompts in `HELPERS/ai_prompts.py` only say how to
 behave in a chat; who the bot is, its name, voice and jokes all come from the persona.
