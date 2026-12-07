@@ -196,7 +196,13 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
     did_proxy_retry = False
     did_cookie_retry = False
     is_hls = False
-    
+    # Per task (was a function attribute that was never reset, so after the first failure
+    # in the process no later audio error reached its user)
+    audio_error_sent = False
+    # YouTube: the error report waits until the cookie retries are over (sent from the item loop)
+    pending_youtube_error = None
+    last_audio_error = ""
+
     # Determine forced NSFW via user tags
     try:
         _u, _s, _e, _p, _tags, _tags_text, _err = extract_url_range_tags(original_message_text)
@@ -879,6 +885,7 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
         def try_download_audio(url, current_index):
             messages = safe_get_messages(message.chat.id)
             nonlocal current_total_process, did_cookie_retry, did_proxy_retry, is_hls, is_reverse_order, current_playlist_items_override, use_range_download, range_entries_metadata
+            nonlocal audio_error_sent, pending_youtube_error, last_audio_error
             # Use format_override if provided, otherwise use default 'ba'
             download_format = format_override if format_override else 'ba'
             
@@ -1119,6 +1126,7 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                 return info_dict
             except yt_dlp.utils.DownloadError as e:
                 error_text = str(e)
+                last_audio_error = error_text
                 logger.error(f"DownloadError: {error_text}")
                 
                 # Check for live stream detection (only if detection is enabled)
@@ -1259,7 +1267,7 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                         logger.info(f"Error appears to be non-cookie-related for {url}, skipping cookie fallback")
                 
                 # Send full error message with instructions immediately (only once)
-                if not getattr(down_and_audio, '_error_message_sent', False):
+                if not audio_error_sent:
                     # Extract error code and description from yt-dlp error
                     error_code = "UNKNOWN_ERROR"
                     error_description = error_text
@@ -1327,20 +1335,36 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                             "• Check if ffmpeg is properly installed"
                         )
                     
-                    send_error_to_user(
-                        message,
-                        "<blockquote>Check <a href='https://github.com/chelaxian/tg-ytdlp-bot/wiki/YT_DLP#supported-sites'>here</a> if your site supported</blockquote>\n"
-                        "<blockquote>You may need <code>cookie</code> for downloading this audio. First, clean your workspace via <b>/clean</b> command</blockquote>\n"
-                        "<blockquote>For Youtube - get <code>cookie</code> via <b>/cookie</b> command. For any other supported site - send your own cookie (<a href='https://t.me/tg_ytdlp/203'>guide1</a>) (<a href='https://t.me/tg_ytdlp/214'>guide2</a>) and after that send your audio link again.</blockquote>\n"
+                    # Permanent errors (removed video, empty file) and YouTube's temporary 403
+                    # throttling: the "site unsupported / add a cookie" advice is wrong there
+                    from HELPERS.ytdlp_errors import special_error
+                    special = special_error(error_text, url)
+                    if special:
+                        error_code, error_description = special
+                        advice = ""
+                    else:
+                        advice = (
+                            "<blockquote>Check <a href='https://github.com/chelaxian/tg-ytdlp-bot/wiki/YT_DLP#supported-sites'>here</a> if your site supported</blockquote>\n"
+                            "<blockquote>You may need <code>cookie</code> for downloading this audio. First, clean your workspace via <b>/clean</b> command</blockquote>\n"
+                            "<blockquote>For Youtube - get <code>cookie</code> via <b>/cookie</b> command. For any other supported site - send your own cookie (<a href='https://t.me/tg_ytdlp/203'>guide1</a>) (<a href='https://t.me/tg_ytdlp/214'>guide2</a>) and after that send your audio link again.</blockquote>\n"
+                        )
+                    error_report = (
+                        advice +
                         f"────────────────\n"
                         f"❌ <b>Error Code:</b> <code>{error_code}</code>\n"
                         f"📝 <b>Description:</b> {error_description}\n"
                         f"🔧 <b>Full Error:</b> <code>{error_text}</code>"
                     )
-                    down_and_audio._error_message_sent = True
+                    if is_youtube_url(url):
+                        # The cookie rotation in the item loop may still succeed: report later
+                        pending_youtube_error = error_report
+                    else:
+                        send_error_to_user(message, error_report)
+                        audio_error_sent = True
                 return None
             except Exception as e:
                 error_text = str(e)
+                last_audio_error = error_text
                 logger.error(f"Audio download attempt failed: {e}")
                 
                 # Check if this is a "No videos found in playlist" error
@@ -1357,6 +1381,9 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                     logger.info(f"Skipping TikTok audio at index {current_index} due to API error")
                     return "SKIP"  # Skip this audio and continue with next
                 
+                elif is_youtube_url(url):
+                    # Reported after the cookie retries (see pending_youtube_error)
+                    pending_youtube_error = safe_get_messages(user_id).ERROR_UNKNOWN_MSG.format(error=str(e))
                 else:
                     send_to_user(message, safe_get_messages(user_id).ERROR_UNKNOWN_MSG.format(error=str(e)))
                 return None
@@ -1469,6 +1496,9 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
             # Reset retry flags for each new item in playlist
             did_cookie_retry = False
             did_proxy_retry = False
+            audio_error_sent = False
+            pending_youtube_error = None
+            last_audio_error = ""
 
             # For negative indices, don't use reuse_range_download; download each index separately
             reuse_range_download = use_range_download and range_entries_metadata is not None and not has_negative_indices_for_download
@@ -1487,6 +1517,14 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                 else:
                     current_playlist_items_override = None
                 result = try_download_audio(url, playlist_item_index)
+                # YouTube often answers the media request with a one-off HTTP 403
+                # (po-token / SABR throttling): retry once before blaming the cookies
+                if result is None and is_youtube_url(url):
+                    from HELPERS.ytdlp_errors import is_temporary_access_block
+                    if is_temporary_access_block(last_audio_error, url):
+                        logger.info(f"YouTube refused the audio request (403) for user {user_id}, retrying once before the cookie fallback")
+                        time.sleep(3)
+                        result = try_download_audio(url, playlist_item_index)
                 current_playlist_items_override = None
                 # For negative indices, don't use range_entries_metadata; download each index separately
                 if use_range_download and isinstance(result, dict) and not has_negative_indices_for_download:
@@ -1504,6 +1542,9 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
             # If download failed and it's a YouTube URL, try automatic cookie retry
             if result is None and is_youtube_url(url) and not did_cookie_retry:
                 logger.info(f"Audio download failed for user {user_id}, attempting automatic cookie retry")
+                # Mark before entering: the retry calls try_download_audio again and
+                # must not start a nested cookie rotation of its own
+                did_cookie_retry = True
                 
                 # Try retry with different cookies
                 retry_result = retry_download_with_different_cookies(
@@ -1519,6 +1560,11 @@ def down_and_audio(app, message, url, tags, quality_key=None, playlist_name=None
                     did_cookie_retry = True
 
             if result is None:
+                # YouTube error deferred until the cookie retries were over
+                if pending_youtube_error and not audio_error_sent:
+                    send_error_to_user(message, pending_youtube_error)
+                    audio_error_sent = True
+                pending_youtube_error = None
                 with playlist_errors_lock:
                     error_key = f"{user_id}_{playlist_name}"
                     if error_key not in playlist_errors:

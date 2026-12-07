@@ -209,6 +209,8 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
     did_cookie_retry = False
     is_hls = False
     error_message_sent = False  # Flag to prevent duplicate error messages
+    # YouTube: the error report waits until the cookie retries are over (sent from the item loop)
+    pending_youtube_error = None
     
     # Determine forced NSFW via user tags
     try:
@@ -1025,6 +1027,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
         def try_download(url, attempt_opts):
             messages = safe_get_messages(message.chat.id)
             nonlocal current_total_process, error_message, did_cookie_retry, did_proxy_retry, is_hls, error_message_sent, is_reverse_order, use_range_download, current_playlist_items_override, range_entries_metadata
+            nonlocal pending_youtube_error
             
             # Use original filename for first attempt
             original_outtmpl = os.path.join(user_dir_name, "%(title)s.%(ext)s")
@@ -1795,17 +1798,33 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                             "• Check if ffmpeg is properly installed"
                         )
                     
-                    send_error_to_user(
-                        message,                   
-                        f"<blockquote>{safe_get_messages(user_id).ERROR_CHECK_SUPPORTED_SITES_MSG}</blockquote>\n"
-                        f"<blockquote>{safe_get_messages(user_id).ERROR_COOKIE_NEEDED_MSG}</blockquote>\n"
-                        f"<blockquote>{safe_get_messages(user_id).ERROR_COOKIE_INSTRUCTIONS_MSG}</blockquote>\n"
+                    # Permanent errors (removed video, empty file) and YouTube's temporary 403
+                    # throttling: the "site unsupported / add a cookie" advice is wrong there
+                    from HELPERS.ytdlp_errors import special_error
+                    special = special_error(error_message, url)
+                    if special:
+                        error_code, error_description = special
+                        advice = ""
+                    else:
+                        advice = (
+                            f"<blockquote>{safe_get_messages(user_id).ERROR_CHECK_SUPPORTED_SITES_MSG}</blockquote>\n"
+                            f"<blockquote>{safe_get_messages(user_id).ERROR_COOKIE_NEEDED_MSG}</blockquote>\n"
+                            f"<blockquote>{safe_get_messages(user_id).ERROR_COOKIE_INSTRUCTIONS_MSG}</blockquote>\n"
+                        )
+                    error_report = (
+                        advice +
                         f"────────────────\n"
                         f"❌ <b>Error Code:</b> <code>{error_code}</code>\n"
                         f"📝 <b>Description:</b> {error_description}\n"
                         f"🔧 <b>Full Error:</b> <code>{error_message}</code>"
                     )
-                    error_message_sent = True
+                    if is_youtube_url(url):
+                        # The cookie rotation in the item loop calls try_download again and may
+                        # still succeed: report only once the whole cascade has failed
+                        pending_youtube_error = error_report
+                    else:
+                        send_error_to_user(message, error_report)
+                        error_message_sent = True
                 return None
             except Exception as e:
                 error_message = str(e)
@@ -1889,6 +1908,10 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                     logger.info(f"Skipping TikTok video at index {current_index} due to API error")
                     return "SKIP"  # Skip this video and continue with next
 
+                if is_youtube_url(url):
+                    # Reported after the cookie retries (see pending_youtube_error)
+                    pending_youtube_error = safe_get_messages(user_id).UNKNOWN_ERROR_MSG.format(error=e)
+                    return None
                 send_to_user(message, safe_get_messages(user_id).UNKNOWN_ERROR_MSG.format(error=e))
                 return None
 
@@ -1976,6 +1999,7 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
             did_cookie_retry = False
             did_proxy_retry = False
             error_message_sent = False  # Reset error message flag for each playlist item
+            pending_youtube_error = None
 
             info_dict = None
             skip_item = False
@@ -2003,13 +2027,27 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                 else:
                     current_playlist_items_override = None
 
+                did_yt_403_retry = False
                 for attempt in attempts:
                     result = try_download(url, attempt)
-                    
+
+                    # YouTube often answers the media request with a one-off HTTP 403
+                    # (po-token / SABR throttling): retry once before blaming the cookies
+                    if result is None and is_youtube_url(url) and not did_yt_403_retry:
+                        from HELPERS.ytdlp_errors import is_temporary_access_block
+                        if is_temporary_access_block(error_message, url):
+                            did_yt_403_retry = True
+                            logger.info(f"YouTube refused the media request (403) for user {user_id}, retrying once before the cookie fallback")
+                            time.sleep(3)
+                            result = try_download(url, attempt)
+
                     # If download failed and it's a YouTube URL, try automatic cookie retry
                     if result is None and is_youtube_url(url) and not did_cookie_retry:
                         logger.info(f"Video download failed for user {user_id}, attempting automatic cookie retry")
-                        
+
+                        # Mark before entering: the retry calls try_download again and
+                        # must not start a nested cookie rotation of its own
+                        did_cookie_retry = True
                         # Try retry with different cookies
                         retry_result = retry_download_with_different_cookies(
                             user_id, url, try_download, url, attempt
@@ -2128,7 +2166,12 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                         )
                         send_error_to_user(message, format_error_message)
                         error_message_sent = True
-                
+                # YouTube error deferred until the cookie retries were over
+                if pending_youtube_error and not error_message_sent:
+                    send_error_to_user(message, pending_youtube_error)
+                    error_message_sent = True
+                pending_youtube_error = None
+
                 with playlist_errors_lock:
                     error_key = f"{user_id}_{playlist_name}"
                     if error_key not in playlist_errors:
