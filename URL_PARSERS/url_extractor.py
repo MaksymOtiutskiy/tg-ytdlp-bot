@@ -1067,6 +1067,12 @@ def url_distractor(app, message):
             from HELPERS import chat_settings as _chat_settings
             if _group_url and user_id < 0 and _chat_settings.site_skipped(user_id, _group_url):
                 logger.info(f"[SITES] {user_id}: {_group_url} is on the skip list")
+                # not downloaded, but the AI persona may still say something about it
+                try:
+                    from HELPERS.ai_buddy import comment_link
+                    comment_link(app, message, _group_url)
+                except Exception as _ai_e:
+                    logger.warning(f"[AI] link comment failed: {_ai_e}")
                 return
         except Exception as _group_e:
             logger.warning(f"[GROUP] Supported-link check failed: {_group_e}")
@@ -1200,10 +1206,11 @@ def url_distractor(app, message):
             if is_admin:
                 send_promo_message(app, message)
         else:
-            # Otherwise, if the reform contains video, we call Caption_EDITOR
-            # (private chats only: in a group a reply to a video is a comment, not a new caption)
+            # A reply is a remark about the message it answers (the AI persona gets that message as context).
+            # The old caption editor (re-send the video with the reply as its caption) only with CAPTION_EDITOR on.
             if not is_user_blocked(message):
-                if message.reply_to_message and message.reply_to_message.video and message.chat.id > 0:
+                if (getattr(Config, "CAPTION_EDITOR", False) and message.chat.id > 0
+                        and message.reply_to_message and message.reply_to_message.video):
                     caption_editor(app, message)
                 else:
                     _private_ai(app, message)

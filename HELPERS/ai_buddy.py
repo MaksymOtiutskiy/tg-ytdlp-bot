@@ -100,6 +100,7 @@ _conversation_until = {}  # chat_id -> unix time
 _last_reply_at = {}       # chat_id -> unix time
 _reply_times = {}         # chat_id -> deque[unix time]
 _pending_videos = {}      # (chat_id, message_id) -> metadata
+_video_meta = {}          # (chat_id, link message id) -> metadata, kept for replies to the video later
 _batches = {}             # chat_id -> {"depth": int, "metas": list, "reply_to": id}
 _lock = threading.RLock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
@@ -866,7 +867,7 @@ def observe_group_message(app, message, text=None, source="text"):
     if not text or not _allowed_chat(chat_id):
         return
     label = P.VOICE + text if source == "voice" else text
-    _remember(chat_id, _author(message), label, message.id)
+    _remember(chat_id, _author(message), _reply_context(app, message) + label, message.id)
     if not _chat_on(chat_id) or text.startswith("/"):
         return
     _count_for_reflection(app, message)
@@ -1032,7 +1033,7 @@ def observe_private_message(app, message, text=None) -> bool:
     if not text or text.startswith("/"):
         return False
     author = _author(message)
-    _remember(chat_id, author, P.VOICE + text if voice else text, message.id)
+    _remember(chat_id, author, _reply_context(app, message) + (P.VOICE + text if voice else text), message.id)
     task = P.PRIVATE.format(author=author)
     _executor.submit(_respond, app, message, task, False)
     return True
@@ -1099,6 +1100,9 @@ def remember_video(message, info_dict):
             return
         with _lock:
             _pending_videos[(chat_id, message.id)] = _compact_metadata(info_dict)
+            _video_meta[(chat_id, message.id)] = _pending_videos[(chat_id, message.id)]
+            while len(_video_meta) > 200:
+                _video_meta.pop(next(iter(_video_meta)))
             if len(_pending_videos) > 50:
                 _pending_videos.pop(next(iter(_pending_videos)))
     except Exception as e:
@@ -1132,3 +1136,84 @@ def after_video(func):
             except Exception as e:
                 logger.debug(f"[AI] after_video hook failed: {e}")
     return wrapper
+
+
+# ---------------------------------------------------------------------------
+# Replies: the message someone answers is context for the persona
+# ---------------------------------------------------------------------------
+
+def _media_label(msg) -> str:
+    video = getattr(msg, "video", None) or getattr(msg, "video_note", None)
+    if video is not None:
+        name = getattr(video, "file_name", None)
+        return P.MEDIA_VIDEO.format(seconds=getattr(video, "duration", 0) or 0) + (f" {name}" if name else "")
+    for attr, label in (("photo", P.MEDIA_PHOTO), ("voice", P.MEDIA_VOICE), ("audio", P.MEDIA_AUDIO),
+                        ("animation", P.GIF), ("document", P.MEDIA_FILE)):
+        if getattr(msg, attr, None) is not None:
+            return label
+    sticker = getattr(msg, "sticker", None)
+    if sticker is not None:
+        return P.STICKER.format(emoji=getattr(sticker, "emoji", "") or "").replace(" ]", "]")
+    return ""
+
+
+def _reply_context(app, message) -> str:
+    """'[reply to Ann: text / video 0:31, "title" by uploader] ' for a reply, '' otherwise."""
+    reply = getattr(message, "reply_to_message", None)
+    if reply is None or getattr(reply, "service", None) or getattr(reply, "forum_topic_created", None):
+        return ""
+    try:
+        sender = getattr(reply, "from_user", None)
+        own = sender is not None and (getattr(sender, "is_self", False) or sender.id == _bot_id(app))
+        author = (_persona_name() or P.YOU) if own else _author(reply)
+        parts = [x for x in (_media_label(reply), (getattr(reply, "text", None) or getattr(reply, "caption", None) or "")[:200]) if x]
+        # a video the bot sent answers the link message: its metadata was kept
+        chat_id = message.chat.id
+        with _lock:
+            meta = _video_meta.get((chat_id, reply.id)) or _video_meta.get((chat_id, getattr(reply, "reply_to_message_id", None)))
+        if meta:
+            parts.append(json.dumps({k: meta.get(k) for k in ("title", "uploader", "description") if meta.get(k)},
+                                    ensure_ascii=False)[:400])
+        return P.REPLY_CONTEXT.format(author=author, content=" / ".join(parts) or "...") + " "
+    except Exception as e:
+        logger.debug(f"[AI] reply context failed: {e}")
+        return ""
+
+
+# ---------------------------------------------------------------------------
+# Links the bot does not download here: a word about them instead
+# ---------------------------------------------------------------------------
+
+def _link_metadata(url: str) -> dict:
+    try:
+        import yt_dlp
+        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 20,
+                "extract_flat": "in_playlist", "noplaylist": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        return _compact_metadata(info or {})
+    except Exception as e:
+        logger.info(f"[AI] no metadata for {url[:80]}: {str(e).splitlines()[0][:150]}")
+        return {}
+
+
+def _link_comment_job(app, message, url):
+    meta = _link_metadata(url)
+    site = re.sub(r"^www\.", "", (re.findall(r"https?://([^/\s]+)", url) or [""])[0])
+    task = P.LINK_COMMENT.format(author=_author(message), site=site,
+                                 meta=json.dumps(meta, ensure_ascii=False)[:2500] if meta else P.LINK_NO_META)
+    _respond(app, message, task, True)
+
+
+def comment_link(app, message, url):
+    """A link from a site the chat does not download: now and then the persona comments on it anyway."""
+    from HELPERS.group_helpers import paused_until
+    chat_id = message.chat.id
+    if not _chat_on(chat_id) or not _allowed_chat(chat_id) or paused_until(chat_id) is not None:
+        return
+    text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+    if _is_addressed(app, message, text):
+        return  # the persona answers it anyway (observe_group_message)
+    probability = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
+    if random.random() < probability and _can_reply(chat_id, spontaneous=True):
+        _executor.submit(_link_comment_job, app, message, url)

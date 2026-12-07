@@ -146,4 +146,5 @@ for _name, _default in (("AI_TEMPERATURE", 0.7), ("AI_COMMENT_PROBABILITY", 0.3)
                         ("AI_CONVERSATION_MINUTES", 5), ("AI_TYPING_CPS", 12)):
     setattr(Config, _name, float(_env(_name, getattr(Config, _name, _default))))
 Config.AI_ENABLED = _bool("AI_ENABLED", getattr(Config, "AI_ENABLED", True))
+Config.CAPTION_EDITOR = _bool("CAPTION_EDITOR", getattr(Config, "CAPTION_EDITOR", False))
 Config.STT_REPLY = _bool("STT_REPLY", getattr(Config, "STT_REPLY", True))
