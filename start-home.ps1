@@ -4,7 +4,7 @@
 $ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
 
-foreach ($line in Get-Content ".env.local") {
+foreach ($line in Get-Content ".env.local" -Encoding UTF8) {  # UTF8: Cyrillic names would arrive garbled
     if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2].Trim().Trim('"'), "Process")
     }
