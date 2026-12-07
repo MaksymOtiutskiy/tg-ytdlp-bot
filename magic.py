@@ -290,9 +290,23 @@ if _allowed_groups:
             _media_logger.warning(f"[AI] media observe failed: {_media_e}")
     app.on_message(filters.group & (filters.sticker | filters.animation | filters.voice | filters.video_note), group=7)(_ai_media)
 
+
     # Map basic commands to url_distractor to mimic private behavior
     for _cmd in ("start", "help", "keyboard", "clean", "search", "usage", "check_cookie", "save_as_cookie"):
         app.on_message(filters.group & filters.command(_cmd))(_wrap_group(lambda a, m, __c=_cmd: url_distractor(a, m) if _is_allowed_group(m) else None))
+
+# Voice messages and circles in private chats with the AI persona: transcribed and answered like text
+def _private_voice(a, m):
+    try:
+        from HELPERS.ai_buddy import _private_allowed
+        user = getattr(m, "from_user", None)
+        if user is not None and _private_allowed(user.id):
+            from HELPERS.voice_stt import handle_voice
+            handle_voice(a, m)
+    except Exception as _voice_e:
+        from HELPERS.logger import logger as _voice_logger
+        _voice_logger.warning(f"[AI] private voice failed: {_voice_e}")
+app.on_message(filters.private & (filters.voice | filters.video_note), group=7)(_private_voice)
 
 ###########################################################
 #        /vid command (private and groups)

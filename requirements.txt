@@ -33,3 +33,5 @@ pymongo[srv]>=4.6,<5
 google-auth>=2.20,<3
 # Python sandbox for the AI agent (WebAssembly runtime)
 wasmtime>=51,<52
+# Voice replies of the AI persona (text to speech, no key)
+edge-tts>=7

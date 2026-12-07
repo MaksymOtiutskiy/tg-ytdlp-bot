@@ -1,5 +1,5 @@
 """
-Voice messages and video notes in allowed groups -> text (any OpenAI-compatible
+Voice messages and video notes (allowed groups, and private chats with the AI persona) -> text (any OpenAI-compatible
 /audio/transcriptions API: Groq Whisper, OpenAI, a local whisper server, ...).
 
   STT_BASE_URL   e.g. https://api.groq.com/openai/v1
@@ -79,7 +79,8 @@ def transcribe(path: str) -> str:
 
 
 def _job(app, message):
-    from HELPERS.ai_buddy import observe_group_message
+    from HELPERS.ai_buddy import observe_group_message, observe_private_message
+    private = getattr(message.chat, "id", 0) > 0
     media = getattr(message, "voice", None) or getattr(message, "video_note", None)
     if media is None:
         return
@@ -97,6 +98,9 @@ def _job(app, message):
         if not text:
             return
         logger.info(f"[STT] chat={message.chat.id} message={message.id}: {len(text)} chars")
+        if private:
+            observe_private_message(app, message, text=text)
+            return
         if str(_cfg("STT_REPLY", "1")).lower() not in ("0", "false", "no", "off"):
             from pyrogram.types import ReplyParameters
             kwargs = {"reply_parameters": ReplyParameters(message_id=message.id)}

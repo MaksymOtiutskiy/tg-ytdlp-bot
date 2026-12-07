@@ -94,7 +94,13 @@ there is no default provider. In allowed groups it:
   for `AI_CONVERSATION_MINUTES` and joins in when it wants, links included;
 - shows "typing..." while the model writes;
 - reuses stickers and GIFs people sent in the chat, puts reactions on messages it finds remarkable;
-- runs bot actions on request ("слышь, закачай последние видео"): download a link, the last N links, audio
+- behaves like a person who has the chat open now and then: each message not meant for it is a chance it
+  "picks up the phone" later (sooner and more often when it talked recently or the chat is busy), reads
+  everything new at once and usually just reads on; sometimes it reacts or drops a line, also as a reply to
+  an older message. It takes a moment to "type" a reply (`AI_TYPING_CPS`) and keeps `AI_QUIET_HOURS`;
+- can talk: a voice message or a round video message ("say it", or on its own when a spoken line is
+  funnier), see "Voice replies" below;
+- runs bot actions on request ("hey, grab the last videos"): download a link, the last N links, audio
   only, catch-up. The command list is not sent with every request: the model asks for it with `[[help]]`
   first, so ordinary replies stay small;
 - grows its character slowly: when something in it really changes, it appends one line to its persona
@@ -113,7 +119,12 @@ there is no default provider. In allowed groups it:
 | `AI_EXTRA_BODY` | extra JSON for the request, e.g. a model's switch to turn thinking off |
 | `AI_EFFORT` | Anthropic only, for models that support it |
 | `AI_COMMENT_PROBABILITY` / `AI_COMMENT_COOLDOWN` | `0.3` / `120` s for unprompted video comments |
-| `AI_REACT_PROBABILITY` | `0.1`: chance to consider a reaction or sticker on an ordinary message |
+| `AI_REACT_PROBABILITY` | `0.1`: base chance that an ordinary message makes it glance at the chat later |
+| `AI_GLANCE_DELAY` | `20-150` s: how long until it looks (shorter while it is attentive) |
+| `AI_QUIET_HOURS` | e.g. `1-8`: no unprompted glances in these hours (local time) |
+| `AI_TYPING_CPS` | `12`: typing speed in characters per second, the pause before a reply is sent (`0` = none) |
+| `AI_LANGUAGE` | fallback language of the persona (it answers in the chat's language); default `DEFAULT_LANGUAGE` |
+| `AI_WORDS_DOWNLOAD`, `AI_WORDS_PROMISE`, `AI_WORDS_HANDOVER`, `AI_WORDS_SITES` | extra keywords (regex alternatives) for languages other than English, Ukrainian and Russian: a download request, a promised meme, "here you go", talk about sites |
 | `AI_CONVERSATION_MINUTES` | `5` |
 | `AI_CONVERSATION_COOLDOWN` | `90` s: in a conversation, when not addressed, at most one reply per this time |
 | `AI_MEMBER_NAMES` | names people use for each other, e.g. `Max,Ann`: "Max, ..." is for Max, not for the bot |
@@ -122,16 +133,18 @@ there is no default provider. In allowed groups it:
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |
-| `AI_PERSONA_NAME` | the name it calls itself and answers to (no `@` needed); several comma separated, the first is its name: `Bob, Bobby, Bobik` |
+| `AI_PERSONA_NAME` | the name it calls itself and answers to (no `@` needed); several comma separated, the first is its name: `Robo, Rob` |
 | `AI_PERSONA_DOC` | Google Docs URL or id of the persona (see "Persona in Google Docs") |
 | `AI_PERSONA_FILE` | character file when there is no Google Doc; also read from the Render secret file `ai_persona.txt` or the git-ignored `CONFIG/ai_persona.txt` |
 | `AI_PERSONA_REFRESH` | `300` s: how often edits in the document reach the bot |
 | `AI_TRAITS_PER_DAY` | `5`: how many lines a day it may add to its persona |
+| `AI_TRAITS_HEADING` | heading above the lines it adds (default `How I change (I add these myself):`); set it to the heading your document already uses |
 | `GIPHY_API_KEY`, `GIPHY_RATING` | GIF search (developers.giphy.com, API key, not SDK); rating `g`/`pg`/`pg-13`/`r` (default `r`) |
 | `IMGFLIP_API_KEY` | captioned memes (imgflip.com/api, free account) |
 | `AI_ENABLED` | `0` switches it off without removing the key |
 
-Keep a character built from real chats out of git.
+Keep a character built from real chats out of git. The prompts in `HELPERS/ai_prompts.py` only say how to
+behave in a chat; who the bot is, its name, voice and jokes all come from the persona.
 
 ### Persona in Google Docs
 
@@ -152,7 +165,7 @@ and the self-notes; what the provider does with requests is set by its own terms
 
 Voice messages and video notes are turned into text with any OpenAI-compatible `/audio/transcriptions` API
 (Groq Whisper, OpenAI, a local whisper server). The bot replies with the text, and the AI buddy reads it
-as if it was typed.
+as if it was typed. In private chats with the persona (`AI_PRIVATE_USERS`) voices are answered like text.
 
 | Variable | Meaning |
 |---|---|
@@ -162,6 +175,20 @@ as if it was typed.
 | `STT_LANGUAGE` | optional hint, e.g. `uk` |
 | `STT_REPLY` | `1`: reply with the text; `0`: only feed it to the AI buddy |
 | `STT_MAX_SECONDS` | `600`: longer voices are skipped |
+
+### Voice replies
+
+The persona can answer with a voice message (`[[voice ...]]`) or a round video message (`[[circle ...]]`),
+and the agent can voice a long text. Speech comes from [edge-tts](https://pypi.org/project/edge-tts/)
+(free, no key, in `requirements.txt`) or any OpenAI-compatible `/audio/speech` API. ffmpeg makes the
+Opus voice and the 384×384 circle (the bot's profile photo with a sound wave).
+
+| Variable | Meaning |
+|---|---|
+| `TTS_VOICE` | voice name, e.g. `uk-UA-OstapNeural`, `en-US-GuyNeural` (edge-tts) or `alloy` (OpenAI); empty: by the language of the text |
+| `TTS_RATE`, `TTS_PITCH` | edge-tts speed and pitch, e.g. `+10%`, `-5Hz` |
+| `TTS_BASE_URL`, `TTS_API_KEY`, `TTS_MODEL` | an OpenAI-compatible speech API instead of edge-tts |
+| `CIRCLE_IMAGE` | picture for circles instead of the profile photo |
 
 ## Persistent state (MongoDB)
 
