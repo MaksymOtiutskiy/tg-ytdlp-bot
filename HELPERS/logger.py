@@ -1,5 +1,8 @@
 # ############################################################################################
 import logging
+# mask user credentials (Bearer tokens, cookies, proxy passwords) in every log line
+from HELPERS import log_redact as _log_redact
+_log_redact.install()
 import time
 import threading
 try:
