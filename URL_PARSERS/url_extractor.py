@@ -1201,8 +1201,9 @@ def url_distractor(app, message):
                 send_promo_message(app, message)
         else:
             # Otherwise, if the reform contains video, we call Caption_EDITOR
+            # (private chats only: in a group a reply to a video is a comment, not a new caption)
             if not is_user_blocked(message):
-                if message.reply_to_message and message.reply_to_message.video:
+                if message.reply_to_message and message.reply_to_message.video and message.chat.id > 0:
                     caption_editor(app, message)
                 else:
                     _private_ai(app, message)
