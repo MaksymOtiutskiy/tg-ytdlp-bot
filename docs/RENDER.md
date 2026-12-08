@@ -97,7 +97,14 @@ there is no default provider. In allowed groups it:
 - behaves like a person who has the chat open now and then: each message not meant for it is a chance it
   "picks up the phone" later (sooner and more often when it talked recently or the chat is busy), reads
   everything new at once and usually just reads on; sometimes it reacts or drops a line, also as a reply to
-  an older message. It takes a moment to "type" a reply (`AI_TYPING_CPS`) and keeps `AI_QUIET_HOURS`;
+  an older message (quoting the words it picks on). It takes a moment to "type" a reply (`AI_TYPING_CPS`) and keeps `AI_QUIET_HOURS`;
+- notices when it is called by its name in any form or by a nickname the chat gave it, and when someone
+  answers its own latest message; when addressed it never just ignores (at least a reaction);
+- remembers: after a conversation it writes short notes about the chat (running jokes, plans, what it was
+  asked for; never addresses, phones, health and the like), learns nicknames, and may grow a trait;
+  "forget it" clears the notes of that chat. In private it also knows the notes and latest messages of the
+  group the person is in, and can post to that group when asked ("drop a meme there");
+- starts polls and throws dice when the chat argues or chooses;
 - can talk: a voice message or a round video message ("say it", or on its own when a spoken line is
   funnier), see "Voice replies" below;
 - runs bot actions on request ("hey, grab the last videos"): download a link, the last N links, audio
@@ -129,7 +136,14 @@ there is no default provider. In allowed groups it:
 | `AI_CONVERSATION_COOLDOWN` | `90` s: in a conversation, when not addressed, at most one reply per this time |
 | `AI_MEMBER_NAMES` | names people use for each other, e.g. `Max,Ann`: "Max, ..." is for Max, not for the bot |
 | `AI_PAUSE_DEFAULT_MINUTES` | `30`: smoke break length when no time is said |
-| `AI_REFLECT_EVERY` | `40`: every N group messages the persona looks back and may write a trait to its description (`0` = off) |
+| `AI_SUMMARY_IDLE_MINUTES` | `20`: when the chat is quiet this long, the persona folds the new messages into its notes about the chat (kept in MongoDB with the recent history, so restarts lose nothing) and may write a trait |
+| `AI_SUMMARY_EVERY` | `30`: ...or after this many new messages; `AI_SUMMARY_MIN_MESSAGES` (`6`) is the least worth a note |
+| `AI_CONTEXT_MESSAGES` | `20`: latest messages sent with every request; the notes cover the rest |
+| `AI_GROUP_CONTEXT_MESSAGES` | `12`: in a private chat with a member of an allowed group the persona also sees the group's notes and this many of its latest messages |
+| `AI_CHAT_MAX_TOKENS` | `700`: answer length limit for chat replies |
+| `AI_TPM` | `0`: tokens per minute the provider allows (Groq free tier: 6000-8000); spontaneous remarks wait while more than 60% of it is used |
+| `AI_FALLBACK_MODEL` | empty: a model tried when the main one is rate limited (limits are per model), e.g. `openai/gpt-oss-120b` on Groq |
+| `AI_REASONING` | empty: reasoning effort; for qwen on Groq it is `none` by default, since thinking used most of the token budget (`default` keeps the provider's) |
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |
