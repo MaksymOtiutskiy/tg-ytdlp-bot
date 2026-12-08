@@ -7,12 +7,19 @@ Nothing is chosen by default - the owner sets:
   AI_API_KEY    the key for that provider
   AI_MODEL      model id as the provider spells it
   AI_BASE_URL   optional; e.g. https://integrate.api.nvidia.com/v1, https://openrouter.ai/api/v1
+  AI_FALLBACK_MODEL  optional; tried when the main model is rate limited (limits are per model)
+  AI_REASONING  optional reasoning effort for OpenAI-compatible APIs ("none" turns thinking off on Groq
+                qwen3, which saves most of the token budget); "none" by default for qwen on Groq
+  AI_TPM        tokens per minute the provider allows (0 = unknown); spontaneous remarks wait for budget
 """
 
 import functools
 import json
 import os
 import re
+import threading
+import time
+from collections import deque
 
 from CONFIG.config import Config
 from HELPERS.logger import logger
@@ -86,25 +93,75 @@ def _strip_thinking(text: str) -> str:
     return text.strip()
 
 
-def complete(system: str, messages: list) -> str:
+# ---------------------------------------------------------------------------
+# Token budget: tokens used in the last minute, from the usage the API reports
+# ---------------------------------------------------------------------------
+
+_usage = deque()  # (time, tokens)
+_usage_lock = threading.Lock()
+
+
+class _RateLimited(Exception):
+    pass
+
+
+def _record(tokens):
+    if tokens:
+        with _usage_lock:
+            _usage.append((time.time(), int(tokens)))
+
+
+def recent_tokens() -> int:
+    now = time.time()
+    with _usage_lock:
+        while _usage and now - _usage[0][0] > 60:
+            _usage.popleft()
+        return sum(t for _, t in _usage)
+
+
+def budget_ok(share=0.6) -> bool:
+    """False when the last minute already used more than `share` of AI_TPM (always True if unknown)."""
+    tpm = int(_cfg("AI_TPM", 0) or 0)
+    return tpm <= 0 or recent_tokens() < tpm * share
+
+
+def complete(system: str, messages: list, max_tokens: int = None) -> str:
     """
     One reply for a conversation. `messages` is a list of {"role": "user"|"assistant", "content": str}.
     Returns '' on any error (the bot then just stays silent).
     """
     if not configured():
         return ""
-    max_tokens = int(_cfg("AI_MAX_TOKENS", 2000) or 2000)
-    try:
-        if provider() == "anthropic":
-            return _strip_thinking(_complete_anthropic(system, messages, max_tokens))
-        return _strip_thinking(_complete_openai(system, messages, max_tokens))
-    except Exception as e:  # provider-specific errors are logged inside
-        logger.error(f"[AI] Request failed: {e}")
-        return ""
+    max_tokens = int(max_tokens or _cfg("AI_MAX_TOKENS", 2000) or 2000)
+    models = [model()] + [m for m in [_cfg("AI_FALLBACK_MODEL")] if m and m != model()]
+    for name in models:
+        try:
+            if provider() == "anthropic":
+                return _strip_thinking(_complete_anthropic(system, messages, max_tokens, name))
+            return _strip_thinking(_complete_openai(system, messages, max_tokens, name))
+        except _RateLimited:
+            logger.warning(f"[AI] Rate limited on {name} ({recent_tokens()} tokens in the last minute)")
+        except Exception as e:  # provider-specific errors are logged inside
+            logger.error(f"[AI] Request failed: {e}")
+            return ""
+    return ""
 
 
-def _complete_openai(system, messages, max_tokens) -> str:
+_no_reasoning = set()  # models that refused the reasoning parameter
+
+
+def _reasoning(name):
+    value = _cfg("AI_REASONING")
+    if value is None and "groq.com" in str(_cfg("AI_BASE_URL", "")) and "qwen" in str(name).lower():
+        value = "none"
+    if not value or name in _no_reasoning or str(value).lower() == "default":
+        return None
+    return value
+
+
+def _complete_openai(system, messages, max_tokens, name=None) -> str:
     import openai
+    name = name or model()
     kwargs = {}
     extra = _cfg("AI_EXTRA_BODY")
     if extra:
@@ -112,9 +169,12 @@ def _complete_openai(system, messages, max_tokens) -> str:
             kwargs["extra_body"] = json.loads(extra) if isinstance(extra, str) else extra
         except ValueError:
             logger.warning("[AI] AI_EXTRA_BODY is not valid JSON, ignored")
+    effort = _reasoning(name)
+    if effort and "reasoning_effort" not in (kwargs.get("extra_body") or {}):
+        kwargs["reasoning_effort"] = effort
     try:
         response = _openai().chat.completions.create(
-            model=model(),
+            model=name,
             messages=[{"role": "system", "content": system}] + messages,
             max_tokens=max_tokens,
             temperature=float(_cfg("AI_TEMPERATURE", 0.9)),
@@ -124,20 +184,29 @@ def _complete_openai(system, messages, max_tokens) -> str:
         logger.error("[AI] Invalid AI_API_KEY")
         return ""
     except openai.RateLimitError:
-        logger.warning("[AI] Rate limited by the API")
-        return ""
+        raise _RateLimited()
     except openai.APIStatusError as e:
+        if effort and e.status_code == 400 and "reasoning" in str(e.message).lower():
+            logger.info(f"[AI] {name} does not take reasoning_effort, asking without it")
+            _no_reasoning.add(name)
+            return _complete_openai(system, messages, max_tokens, name)
         logger.error(f"[AI] API error {e.status_code}: {e.message}")
         return ""
     except openai.APIConnectionError as e:
         logger.error(f"[AI] Connection error: {e}")
         return ""
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        _record(getattr(usage, "total_tokens", 0))
+        cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
+        logger.info(f"[AI] tokens {getattr(usage, 'prompt_tokens', 0)}+{getattr(usage, 'completion_tokens', 0)}"
+                    f" (cached {cached}, {name}, {recent_tokens()}/min)")
     if not response.choices:
         return ""
     return response.choices[0].message.content or ""
 
 
-def _complete_anthropic(system, messages, max_tokens) -> str:
+def _complete_anthropic(system, messages, max_tokens, name=None) -> str:
     import anthropic
     kwargs = {}
     effort = _cfg("AI_EFFORT")
@@ -145,7 +214,7 @@ def _complete_anthropic(system, messages, max_tokens) -> str:
         kwargs["output_config"] = {"effort": effort}
     try:
         response = _anthropic().messages.create(
-            model=model(),
+            model=name or model(),
             max_tokens=max_tokens,
             system=system,
             messages=messages,
@@ -155,14 +224,16 @@ def _complete_anthropic(system, messages, max_tokens) -> str:
         logger.error("[AI] Invalid AI_API_KEY")
         return ""
     except anthropic.RateLimitError:
-        logger.warning("[AI] Rate limited by the API")
-        return ""
+        raise _RateLimited()
     except anthropic.APIStatusError as e:
         logger.error(f"[AI] API error {e.status_code}: {e.message}")
         return ""
     except anthropic.APIConnectionError as e:
         logger.error(f"[AI] Connection error: {e}")
         return ""
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        _record(getattr(usage, "input_tokens", 0) + getattr(usage, "output_tokens", 0))
     if response.stop_reason == "refusal":
         logger.info("[AI] Model declined to answer")
         return ""
