@@ -59,7 +59,7 @@ administrators can change:
 In private `/menu` (bot admins) lets you pick one of the bot's groups, and has private options:
 the AI in private and the bottom buttons.
 
-Sites can also be skipped in words: "Bobby, з інсти не качай" / "тікток знову качай". The AI understands
+Sites can also be skipped in words: "Bob, stop downloading from insta" / "download tiktok again". The AI understands
 it from the chat and answers; the list is in `/menu` -> Downloads.
 
 ## Missed links: `/catchup`
@@ -72,7 +72,7 @@ messages by id right before the command. A thumbnail with quality buttons does n
 ## Smoke break: `/pause`, `/resume`
 
 `/pause` stops downloading links in the group until `/resume`; `/pause 30`, `/pause 2h`, `/pause 1d` for a while.
-With the AI buddy you can also just say it in chat ("Bob, іди покури", "вертайся до роботи"): it pauses or
+With the AI buddy you can also just say it in chat ("Bob, go have a smoke", "back to work"): it pauses or
 resumes itself and stays quiet on the break unless addressed directly. Without a time it takes `AI_PAUSE_DEFAULT_MINUTES`
 (30) and comes back by itself. Links sent during a break get a 😴 reaction, so people see the bot is resting, not broken.
 The pause survives restarts with `DATABASE_URL`. Explicit commands like `/catchup` still work during a break.
@@ -102,8 +102,11 @@ there is no default provider. In allowed groups it:
   answers its own latest message; when addressed it never just ignores (at least a reaction);
 - remembers: after a conversation it writes short notes about the chat (running jokes, plans, what it was
   asked for; never addresses, phones, health and the like), learns nicknames, and may grow a trait;
-  "forget it" clears the notes of that chat. In private it also knows the notes and latest messages of the
+  "forget about X" drops X from the notes ("forget everything" wipes them: in private, or by a bot admin). In private it also knows the notes and latest messages of the
   group the person is in, and can post to that group when asked ("drop a meme there");
+- sees photos, stickers, GIFs and video thumbnails: each file is described once by a vision model (four
+  frames of a GIF in one picture) and the description is cached, so it knows what people send and what it
+  sends itself, and picks stickers and GIFs by meaning (`AI_VISION`, `AI_VISION_MODEL`);
 - starts polls and throws dice when the chat argues or chooses;
 - can talk: a voice message or a round video message ("say it", or on its own when a spoken line is
   funnier), see "Voice replies" below;
@@ -144,6 +147,8 @@ there is no default provider. In allowed groups it:
 | `AI_TPM` | `0`: tokens per minute the provider allows (Groq free tier: 6000-8000); spontaneous remarks wait while more than 60% of it is used |
 | `AI_FALLBACK_MODEL` | empty: a model tried when the main one is rate limited (limits are per model), e.g. `openai/gpt-oss-120b` on Groq |
 | `AI_REASONING` | empty: reasoning effort; for qwen on Groq it is `none` by default, since thinking used most of the token budget (`default` keeps the provider's) |
+| `AI_VISION` | `on`: describe photos, stickers and GIFs with a vision model (about 1300 tokens a picture on qwen, each file once, only while the token budget allows); `off` = only "[photo]" labels |
+| `AI_VISION_MODEL` | empty: the model that looks at pictures; empty = `AI_MODEL` (qwen3.x on Groq sees images) |
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |
