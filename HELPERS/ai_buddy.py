@@ -29,6 +29,7 @@ from contextlib import contextmanager
 
 from CONFIG.config import Config
 from HELPERS import ai_client
+from HELPERS import ai_memory
 from HELPERS import ai_prompts as P
 from HELPERS.logger import logger
 
@@ -87,6 +88,11 @@ def _allowed_chat(chat_id) -> bool:
 # ---------------------------------------------------------------------------
 
 _MARKER_RE = re.compile(r"\[\[\s*(\w+)\s*(.*?)\]\]", re.DOTALL)
+# the model sometimes writes a marker with single brackets: "[reply 15] text"
+_LOOSE_MARKERS = ("reply", "react", "voice", "circle", "gif", "sticker", "meme", "poll", "dice", "group")
+_LOOSE_RE = re.compile(r"(?<!\[)\[\s*(" + "|".join(_LOOSE_MARKERS) + r")\b([^\[\]]*)\](?!\])", re.IGNORECASE)
+# context labels the model may echo back at the start of its answer
+_ECHO_RE = re.compile(r"^\s*(#\d+\s*)?(\[reply to [^\]]*\]\s*)?", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -130,29 +136,48 @@ def _persona_name() -> str:
     return names[0] if names else ""
 
 
-def _remember(chat_id, author, text, message_id=None, own=False):
-    if not text:
-        return
+def _hist(chat_id):
+    """The chat's recent messages; loaded from MongoDB after a restart."""
     size = int(_cfg("AI_HISTORY_SIZE", 40) or 40)
     with _lock:
         hist = _history.get(chat_id)
-        if hist is None or hist.maxlen != size:
-            hist = deque(hist or [], maxlen=size)
-            _history[chat_id] = hist
-        hist.append({"id": message_id, "author": author, "text": text[:500],
-                     "links": _URL_RE.findall(text), "own": own})
-
-
-def _transcript(chat_id) -> str:
+        if hist is not None and hist.maxlen == size:
+            return hist
+    stored = [] if hist is not None else list(ai_memory.get(chat_id).get("history") or [])
     with _lock:
-        items = list(_history.get(chat_id, []))
-    return "\n".join(f"#{n} " + (P.YOU + " " if i.get("own") else "") + f"{i['author']}: {i['text']}"
-                     for n, i in enumerate(items, 1)) or P.QUIET
+        hist = _history.get(chat_id)
+        hist = deque(hist if hist is not None else stored, maxlen=size)
+        _history[chat_id] = hist
+        return hist
+
+
+def _remember(chat_id, author, text, message_id=None, own=False, user_id=None, raw=None):
+    if not text:
+        return
+    hist = _hist(chat_id)
+    with _lock:
+        hist.append({"id": message_id, "author": author, "text": text[:500], "uid": user_id,
+                     "raw": (raw or "")[:500] if raw and raw != text else None,
+                     "links": _URL_RE.findall(text), "own": own, "at": int(time.time())})
+        items = list(hist)
+    ai_memory.touch(chat_id, items)
+    if not own:
+        _maybe_summarize(chat_id)
+
+
+def _transcript(chat_id, count=None) -> str:
+    """The latest AI_CONTEXT_MESSAGES lines, numbered by their place in the whole history."""
+    count = count or int(_cfg("AI_CONTEXT_MESSAGES", 20) or 20)
+    with _lock:
+        items = list(_hist(chat_id))
+    start = max(0, len(items) - count)
+    return "\n".join(f"#{n} " + (P.YOU + " " if i.get("own") else "") + f"{i['author']}: {i['text'][:300]}"
+                     for n, i in enumerate(items[start:], start + 1)) or P.QUIET
 
 
 def _own_recent(chat_id, count=6):
     with _lock:
-        return [i["text"] for i in _history.get(chat_id, []) if i.get("own")][-count:]
+        return [i["text"] for i in _hist(chat_id) if i.get("own")][-count:]
 
 
 def _too_similar(chat_id, text) -> bool:
@@ -224,6 +249,12 @@ def _system_prompt(chat_id) -> str:
     extra = _cfg("AI_EXTRA_PROMPT", "")
     if extra:
         system += P.EXTRA_HEADER + extra
+    try:
+        from HELPERS import voice_out
+        if not voice_out.enabled():
+            system += P.NO_VOICE
+    except Exception:
+        system += P.NO_VOICE
     return system
 
 
@@ -292,22 +323,26 @@ def typing(app, chat_id, thread_id=None):
             pass
 
 
-def _reply_kwargs(reply_to=None, thread_id=None):
+def _reply_kwargs(reply_to=None, thread_id=None, quote=None):
     from pyrogram.types import ReplyParameters
     kwargs = {}
     if reply_to:
-        kwargs["reply_parameters"] = ReplyParameters(message_id=reply_to)
+        kwargs["reply_parameters"] = (ReplyParameters(message_id=reply_to, quote=quote) if quote
+                                      else ReplyParameters(message_id=reply_to))
     if thread_id:
         kwargs["message_thread_id"] = thread_id
     return kwargs
 
 
-def _send_text(app, chat_id, text, reply_to=None, thread_id=None):
+def _send_text(app, chat_id, text, reply_to=None, thread_id=None, quote=None):
     try:
-        sent = app.send_message(chat_id, text, **_reply_kwargs(reply_to, thread_id))
+        sent = app.send_message(chat_id, text, **_reply_kwargs(reply_to, thread_id, quote))
     except Exception as e:
-        logger.warning(f"[AI] Failed to send message: {e}")
-        return
+        if not quote:
+            logger.warning(f"[AI] Failed to send message: {e}")
+            return
+        logger.info(f"[AI] quote refused ({e}), sending without it")
+        return _send_text(app, chat_id, text, reply_to, thread_id)
     _mark_replied(chat_id)
     _remember(chat_id, _persona_name() or P.YOU, text, getattr(sent, "id", None), own=True)
     logger.info(f"[AI] {chat_id} <- {text[:300]}")
@@ -409,8 +444,11 @@ def _react(app, chat_id, message_id, emoji):
 # ---------------------------------------------------------------------------
 
 def _parse(raw: str):
-    actions = [(name.lower(), arg.strip()) for name, arg in _MARKER_RE.findall(raw or "")]
-    text = _MARKER_RE.sub("", raw or "").strip().strip('"').strip()
+    raw = _ECHO_RE.sub("", raw or "", count=1)
+    actions = [(name.lower(), arg.strip()) for name, arg in _MARKER_RE.findall(raw)]
+    raw = _MARKER_RE.sub("", raw)
+    actions += [(name.lower(), arg.strip()) for name, arg in _LOOSE_RE.findall(raw)]
+    text = _LOOSE_RE.sub("", raw).strip().strip('"').strip()
     for prefix in filter(None, (*_persona_names(), _cfg("BOT_NAME", None))):
         if text.lower().startswith(prefix.lower() + ":"):
             text = text[len(prefix) + 1:].strip()
@@ -425,14 +463,21 @@ def _tools_help() -> str:
     return P.TOOLS_HELP.format(meme_help=meme)
 
 
-def _think(chat_id, task: str):
+def _memory_text(chat_id) -> str:
+    summary = (ai_memory.get(chat_id).get("summary") or "").strip()
+    return P.MEMORY.format(summary=summary) if summary else ""
+
+
+def _think(chat_id, task: str, context: str = ""):
     """Ask the model; give it the bot's command list only if it asks for it with [[help]]."""
-    system = _system_prompt(chat_id)
-    messages = [{"role": "user", "content": P.HISTORY.format(transcript=_transcript(chat_id), task=task)}]
+    system = _system_prompt(chat_id)  # stable: the provider caches it
+    content = _memory_text(chat_id) + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task)
+    messages = [{"role": "user", "content": content}]
     steps = int(_cfg("AI_TOOL_STEPS", 2) or 2)
+    max_tokens = int(_cfg("AI_CHAT_MAX_TOKENS", 700) or 700)
     text, actions = "", []
     for _ in range(max(1, steps)):
-        raw = ai_client.complete(system, messages)
+        raw = ai_client.complete(system, messages, max_tokens=max_tokens)
         text, actions = _parse(raw)
         if not any(name == "help" for name, _ in actions):
             break
@@ -448,10 +493,29 @@ def _history_message_id(chat_id, number):
     except ValueError:
         return None
     with _lock:
-        items = list(_history.get(chat_id, []))
+        items = list(_hist(chat_id))
     if 0 <= index < len(items) and not items[index].get("own"):
         return items[index].get("id")
     return None
+
+
+def _history_item(chat_id, message_id):
+    with _lock:
+        for item in reversed(_hist(chat_id)):
+            if item.get("id") == message_id and not item.get("own"):
+                return item
+    return None
+
+
+def _quote_for(chat_id, message_id, fragment):
+    """A Telegram quote must be an exact piece of the message: find it case-insensitively."""
+    fragment = (fragment or "").strip().strip('"«»').strip()
+    item = _history_item(chat_id, message_id)
+    if not fragment or not item:
+        return None
+    original = item.get("raw") or item.get("text") or ""
+    at = original.lower().find(fragment.lower())
+    return original[at:at + len(fragment)] if at >= 0 else None
 
 
 def _typing_pause(text, quiet=False):
@@ -463,24 +527,41 @@ def _typing_pause(text, quiet=False):
         time.sleep(min(8.0, len(text) / cps) * random.uniform(0.6, 1.0))
 
 
-def _respond(app, message, task, reply=True, markers_only=False, text_allowed=True):
+def _respond(app, message, task, reply=True, markers_only=False, text_allowed=True, must=False, context=""):
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
+    if not must and not ai_client.budget_ok():
+        logger.info(f"[AI] {chat_id} skipped a remark: token budget")
+        return
     with typing(app, chat_id, thread_id) if not markers_only else _nullcontext():
-        text, actions = _think(chat_id, task)
+        text, actions = _think(chat_id, task, context)
         if not text_allowed:
             text = ""
         _typing_pause(text, quiet=markers_only)
-    # [[reply N]]: answer an older message of the history
-    target = None
+    # [[group]] in a private chat: the answer goes to the group the person is in
+    if chat_id > 0 and any(name == "group" for name, _ in actions):
+        group = _shared_group(app, getattr(getattr(message, "from_user", None), "id", None))
+        if group:
+            _react(app, chat_id, message.id, "👌")
+            message = _retarget(message, group)
+            chat_id, thread_id, reply = group, None, False
+            actions = [a for a in actions if a[0] not in ("react", "reply")]
+    actions = [a for a in actions if a[0] != "group"]
+    # [[reply N]] / [[reply N | words]]: answer (and quote) an older message of the history
+    target, quote = None, None
     for name, arg in actions:
         if name == "reply":
-            target = _history_message_id(chat_id, arg)
+            number, _, fragment = (arg or "").partition("|")
+            target = _history_message_id(chat_id, number) or target
+            if target and fragment:
+                quote = _quote_for(chat_id, target, fragment)
     actions = [a for a in actions if a[0] != "reply"]
     if target:
         reply = True
         message = copy.copy(message)
         message.id = target
+    if must and not text and not actions and not markers_only:
+        actions = [("react", "👀")]  # addressed: never ignore, at least show it was read
     if text and not markers_only and _too_similar(chat_id, text):
         logger.info(f"[AI] {chat_id} dropped a repeated reply: {text[:120]}")
         text = ""
@@ -495,7 +576,7 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
                     text = ""
     if text and not markers_only:
         _open_conversation(chat_id)
-        _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id)
+        _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id, quote=quote)
     asked_text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
     asked = _PROMISE_RE.search(asked_text)
     # "[[meme]]" without a template is useless: replace it with a real meme or GIF
@@ -506,6 +587,46 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if (empty_meme or promised) and not has_media and _memes_on(chat_id):
         actions += _media_for(chat_id, text or asked_text)
     _run_actions(app, message, actions)
+
+
+def _retarget(message, chat_id):
+    """A copy of the message that points at another chat (the answer goes there, as a new message)."""
+    clone = copy.copy(message)
+    clone.chat = copy.copy(message.chat)
+    clone.chat.id = chat_id
+    clone.id = None
+    clone.message_thread_id = None
+    clone.reply_to_message = None
+    return clone
+
+
+_members = {}  # (group id, user id) -> (is member, checked at)
+
+
+def _shared_group(app, user_id):
+    """The first allowed group the user is a member of (checked with Telegram, cached for an hour)."""
+    if not user_id:
+        return None
+    for group in _cfg("ALLOWED_GROUP", []) or []:
+        key = (group, user_id)
+        with _lock:
+            known = _members.get(key)
+        if known and time.time() - known[1] < 3600:
+            if known[0]:
+                return group
+            continue
+        member = False
+        try:
+            from pyrogram import enums
+            status = app.get_chat_member(group, user_id).status
+            member = status not in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED)
+        except Exception as e:
+            logger.debug(f"[AI] membership {group}/{user_id}: {e}")
+        with _lock:
+            _members[key] = (member, time.time())
+        if member:
+            return group
+    return None
 
 
 def _say(app, message, kind, text, reply=True) -> bool:
@@ -561,6 +682,20 @@ def _nullcontext():
     yield
 
 
+def _send_poll(app, chat_id, arg, thread_id=None):
+    """[[poll Question | option | option ...]] (a real Telegram poll, not anonymous)."""
+    from pyrogram import types
+    parts = [x.strip() for x in arg.split("|") if x.strip()]
+    if len(parts) < 3:
+        return
+    question, options = parts[0][:255], parts[1:11]
+    app.send_poll(chat_id, types.FormattedText(text=question),
+                  [types.InputPollOption(text=types.FormattedText(text=o[:100])) for o in options],
+                  is_anonymous=False, **({"message_thread_id": thread_id} if thread_id else {}))
+    _remember(chat_id, _persona_name() or P.YOU, P.POLL.format(question=question, options=" / ".join(options)),
+              own=True)
+
+
 def _run_actions(app, message, actions):
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
@@ -606,7 +741,26 @@ def _run_actions(app, message, actions):
                 request_stop(chat_id)
             elif name in ("voice", "circle") and arg:
                 _say(app, message, name, arg)
+            elif name == "poll" and "|" in (arg or ""):
+                _send_poll(app, chat_id, arg, thread_id=thread_id)
+            elif name == "dice":
+                app.send_dice(chat_id, (arg or "🎲").strip()[:2] or "🎲",
+                              **_reply_kwargs(message.id, thread_id))
+            elif name == "forget":
+                user = getattr(message, "from_user", None)
+                if chat_id > 0 or (user and str(user.id) in {str(x) for x in (_cfg("ADMIN", []) or [])}):
+                    ai_memory.forget(chat_id)
+                    with _lock:
+                        _history.pop(chat_id, None)
+                    logger.info(f"[AI] {chat_id} memory forgotten")
             elif name == "agent" and arg:
+                url = _URL_RE.search(arg)
+                if url and chat_id < 0:
+                    from HELPERS import chat_settings
+                    asked = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+                    if chat_settings.site_skipped(chat_id, url.group(0)) and not _DOWNLOAD_ASK_RE.search(asked):
+                        logger.info(f"[AI] {chat_id} agent skipped: {url.group(0)[:80]} is on the skip list")
+                        continue
                 from HELPERS import agent
                 started = agent.start_task(app, message, arg)
                 logger.info(f"[AI] {chat_id} agent {arg[:100]!r} started={started}")
@@ -625,7 +779,7 @@ def _start_tool(app, message, name, arg):
 
 def _history_link_messages(app, chat_id, count):
     with _lock:
-        items = [i for i in _history.get(chat_id, []) if i["links"] and i["id"]]
+        items = [i for i in _hist(chat_id) if i["links"] and i["id"]]
     ids = [i["id"] for i in items][-count:]
     if not ids:
         return []
@@ -760,12 +914,36 @@ def _bot_id(app):
     return getattr(getattr(app, "me", None), "id", None)
 
 
+def _name_patterns(chat_id):
+    """Persona names, nicknames the chat gave it, and their declined forms (Ann -> Anna, Annie...)."""
+    names = _persona_names() + list(ai_memory.get(chat_id).get("nicknames") or [])
+    stems = set()
+    for name in names:
+        for word in re.findall(r"\w+", name.lower()):
+            if len(word) >= 4:
+                stems.add(word[:-1] if len(word) >= 6 else word)
+    return [re.compile(r"(?<!\w)" + re.escape(stem) + r"\w{0,3}(?!\w)", re.IGNORECASE) for stem in stems]
+
+
+def _answers_bot(app, message, text) -> bool:
+    """The latest line in the chat is the bot's, a few minutes old, and this message talks to nobody else."""
+    chat_id = message.chat.id
+    with _lock:
+        items = list(_hist(chat_id))
+    previous = items[-2] if len(items) >= 2 else None  # [-1] is this message
+    if not previous or not previous.get("own") or time.time() - float(previous.get("at") or 0) > 180:
+        return False
+    return not _addressed_to_someone_else(app, message, text)
+
+
 def _is_addressed(app, message, text) -> bool:
     bot_name = (_cfg("BOT_NAME", "") or "").lstrip("@").lower()
     if bot_name and f"@{bot_name}" in (text or "").lower():
         return True
     low = (text or "").lower()
     if any(name.lower() in low for name in _persona_names()):
+        return True
+    if any(p.search(low) for p in _name_patterns(message.chat.id)):
         return True
     reply = getattr(message, "reply_to_message", None)
     sender = getattr(reply, "from_user", None) if reply else None
@@ -790,7 +968,7 @@ def _addressed_to_someone_else(app, message, text) -> bool:
     first = (re.split(r"[\s,!?.:]+", (text or "").strip(), maxsplit=1) or [""])[0].lower()
     if len(first) >= 3:
         with _lock:
-            names = {i["author"].split()[0].lower() for i in _history.get(message.chat.id, []) if not i.get("own")}
+            names = {i["author"].split()[0].lower() for i in _hist(message.chat.id) if not i.get("own")}
         names |= {n.strip().lower() for n in str(_cfg("AI_MEMBER_NAMES", "") or "").split(",") if n.strip()}
         if first in names and first != _author(message).split()[0].lower():
             return True
@@ -822,39 +1000,66 @@ def _conversation_cooldown_ok(chat_id) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Character growth: every AI_REFLECT_EVERY messages the bot looks back and may write a trait
+# Memory: when a conversation calms down (AI_SUMMARY_IDLE_MINUTES without messages), or after
+# AI_SUMMARY_EVERY messages, the model folds what happened into the chat's summary and may write a trait
 # ---------------------------------------------------------------------------
 
-_reflect_counts = {}
+_summarizing = set()
 
 
-def _count_for_reflection(app, message):
-    every = int(_cfg("AI_REFLECT_EVERY", 40) or 0)
-    if every <= 0:
-        return
-    chat_id = message.chat.id
+def _maybe_summarize(chat_id):
+    every = int(_cfg("AI_SUMMARY_EVERY", 30) or 0)
+    if every > 0 and ai_memory.get(chat_id).get("pending", 0) >= every:
+        _summarize_later(chat_id)
+
+
+def _summarize_later(chat_id):
     with _lock:
-        _reflect_counts[chat_id] = _reflect_counts.get(chat_id, 0) + 1
-        due = _reflect_counts[chat_id] >= every
-        if due:
-            _reflect_counts[chat_id] = 0
-    if due:
-        _executor.submit(_reflect_job, chat_id)
+        if chat_id in _summarizing:
+            return
+        _summarizing.add(chat_id)
+    _executor.submit(_summary_memory_job, chat_id)
 
 
-def _reflect_job(chat_id):
+def _summary_memory_job(chat_id):
     from HELPERS import persona_store
-    task = P.REFLECT
     try:
-        _, actions = _think(chat_id, task)
+        if not _chat_on(chat_id):
+            return
+        memory = ai_memory.get(chat_id)
+        pending = int(memory.get("pending", 0))
+        with _lock:
+            items = list(_hist(chat_id))[-max(1, pending):]
+        if not items:
+            return
+        lines = "\n".join((P.YOU + " " if i.get("own") else "") + f"{i['author']}: {i['text'][:300]}" for i in items)
+        names = ", ".join(_persona_names() + list(memory.get("nicknames") or [])) or "-"
+        task = P.REMEMBER.format(summary=memory.get("summary") or P.NOTHING_YET, lines=lines, names=names,
+                                 language=P.language_name(), private=P.REMEMBER_PRIVATE if chat_id > 0 else "")
+        character = persona_store.get_text() or ""
+        raw = ai_client.complete(P.REMEMBER_SYSTEM.format(character=character[-3000:]),
+                                 [{"role": "user", "content": task}], max_tokens=900)
+        if not raw:
+            return
+        summary = _MARKER_RE.sub("", raw).strip()
+        actions = [(n.lower(), a.strip()) for n, a in _MARKER_RE.findall(raw)]
+        nicknames = [a for n, a in actions if n == "nickname" and 2 <= len(a) <= 30][:2]
+        if summary and summary != "-":
+            ai_memory.set_summary(chat_id, summary, nicknames)
+            logger.info(f"[AI] {chat_id} memory updated ({len(summary)} chars, {pending} new messages)")
+        for name, arg in actions:
+            if name in ("trait", "note") and arg and chat_id < 0:
+                logger.info(f"[AI] {chat_id} trait: {arg[:200]}")
+                persona_store.add_trait(arg)
+                break
     except Exception as e:
-        logger.warning(f"[AI] reflection failed: {e}")
-        return
-    for name, arg in actions:
-        if name in ("trait", "note") and arg:
-            logger.info(f"[AI] {chat_id} reflection trait: {arg[:200]}")
-            persona_store.add_trait(arg)
-            break
+        logger.warning(f"[AI] memory update failed: {e}")
+    finally:
+        with _lock:
+            _summarizing.discard(chat_id)
+
+
+ai_memory.on_idle(_summarize_later)
 
 
 def observe_group_message(app, message, text=None, source="text"):
@@ -867,10 +1072,10 @@ def observe_group_message(app, message, text=None, source="text"):
     if not text or not _allowed_chat(chat_id):
         return
     label = P.VOICE + text if source == "voice" else text
-    _remember(chat_id, _author(message), _reply_context(app, message) + label, message.id)
+    _remember(chat_id, _author(message), _reply_context(app, message) + label, message.id,
+              user_id=getattr(getattr(message, "from_user", None), "id", None), raw=text)
     if not _chat_on(chat_id) or text.startswith("/"):
         return
-    _count_for_reflection(app, message)
 
     author = _author(message)
     link = _URL_RE.search(text)
@@ -879,8 +1084,9 @@ def observe_group_message(app, message, text=None, source="text"):
     from HELPERS.group_helpers import paused_until
     pause = paused_until(chat_id)
     # Someone already talking with the bot keeps the dialog without naming it every time
-    addressed = _is_addressed(app, message, text) or (
-        not link_only and _in_dialog_with(chat_id, message) and not _addressed_to_someone_else(app, message, text))
+    addressed = _is_addressed(app, message, text) or (not link_only and (
+        (_in_dialog_with(chat_id, message) and not _addressed_to_someone_else(app, message, text))
+        or _answers_bot(app, message, text)))
     if addressed:
         _open_conversation(chat_id)
         _set_dialog(chat_id, message)
@@ -900,10 +1106,11 @@ def observe_group_message(app, message, text=None, source="text"):
             skipped = chat_settings.get(chat_id, "skip_sites") or []
             if link and chat_settings.site_skipped(chat_id, link.group(0)):
                 status = P.LINK_SKIPPED
-            elif skipped and P.words("sites").search(text):
+            elif skipped and P.words("sites").search(text) and any(
+                    site.split(".")[0][:4].lower() in text.lower() for site in skipped):
                 status += P.SITES_SKIPPED.format(sites=", ".join(skipped))
             task = P.ADDRESSED.format(author=author, status=status)
-            _executor.submit(_respond, app, message, task)
+            _executor.submit(_respond, app, message, task, True, False, True, True)
         return
     if pause is not None:
         return  # on a smoke break: quiet unless addressed directly
@@ -986,7 +1193,7 @@ def _glance(app, chat_id):
     with _lock:
         message = _glances.pop(chat_id, None)
         count = _unread.pop(chat_id, 0)
-        last = len(_history.get(chat_id, []))
+        last = len(_history.get(chat_id) or [])
     if message is None or not _chat_on(chat_id) or paused_until(chat_id) is not None or _in_conversation(chat_id):
         return
     text_ok = _can_reply(chat_id, spontaneous=True)
@@ -1033,10 +1240,22 @@ def observe_private_message(app, message, text=None) -> bool:
     if not text or text.startswith("/"):
         return False
     author = _author(message)
-    _remember(chat_id, author, _reply_context(app, message) + (P.VOICE + text if voice else text), message.id)
+    _remember(chat_id, author, _reply_context(app, message) + (P.VOICE + text if voice else text), message.id,
+              user_id=user.id, raw=text)
     task = P.PRIVATE.format(author=author)
-    _executor.submit(_respond, app, message, task, False)
+    _executor.submit(_private_job, app, message, task)
     return True
+
+
+def _private_job(app, message, task):
+    """In private the persona also knows what is going on in the group this person is in."""
+    context = ""
+    group = _shared_group(app, getattr(getattr(message, "from_user", None), "id", None))
+    if group:
+        summary = (ai_memory.get(group).get("summary") or "").strip()
+        context = P.GROUP_CONTEXT.format(summary=summary or P.NOTHING_YET,
+                                         transcript=_transcript(group, int(_cfg("AI_GROUP_CONTEXT_MESSAGES", 12) or 12)))
+    _respond(app, message, task, False, must=True, context=context)
 
 
 def observe_media(app, message):
@@ -1166,7 +1385,10 @@ def _reply_context(app, message) -> str:
         sender = getattr(reply, "from_user", None)
         own = sender is not None and (getattr(sender, "is_self", False) or sender.id == _bot_id(app))
         author = (_persona_name() or P.YOU) if own else _author(reply)
-        parts = [x for x in (_media_label(reply), (getattr(reply, "text", None) or getattr(reply, "caption", None) or "")[:200]) if x]
+        quote = getattr(getattr(message, "quote", None), "text", None)
+        quoted = P.QUOTED.format(text=str(quote)[:200]) if quote else (
+            getattr(reply, "text", None) or getattr(reply, "caption", None) or "")[:200]
+        parts = [x for x in (_media_label(reply), quoted) if x]
         # a video the bot sent answers the link message: its metadata was kept
         chat_id = message.chat.id
         with _lock:

@@ -137,13 +137,13 @@ for _name in ("AI_PROVIDER", "AI_API_KEY", "AI_BASE_URL", "AI_MODEL", "AI_EXTRA_
               "STT_BASE_URL", "STT_API_KEY", "STT_MODEL", "STT_LANGUAGE", "AI_LANGUAGE", "AI_TRAITS_HEADING",
               "AI_QUIET_HOURS", "AI_GLANCE_DELAY", "AI_WORDS_DOWNLOAD", "AI_WORDS_PROMISE", "AI_WORDS_HANDOVER",
               "AI_WORDS_SITES", "TTS_BASE_URL", "TTS_API_KEY", "TTS_MODEL", "TTS_VOICE", "TTS_RATE", "TTS_PITCH",
-              "CIRCLE_IMAGE"):
+              "CIRCLE_IMAGE", "AI_FALLBACK_MODEL", "AI_REASONING"):
     setattr(Config, _name, _env(_name, getattr(Config, _name, None)))
 for _name, _default in (("AI_MAX_TOKENS", 2000), ("AI_COMMENT_COOLDOWN", 120), ("AI_MAX_REPLIES_PER_HOUR", 0),
-                        ("AI_HISTORY_SIZE", 40), ("AI_CONVERSATION_COOLDOWN", 90), ("AI_PAUSE_DEFAULT_MINUTES", 30), ("AI_REFLECT_EVERY", 40), ("AI_TOOL_STEPS", 2), ("AI_NOTES_MAX", 30), ("STT_MAX_SECONDS", 600)):
+                        ("AI_HISTORY_SIZE", 40), ("AI_CONVERSATION_COOLDOWN", 90), ("AI_PAUSE_DEFAULT_MINUTES", 30), ("AI_SUMMARY_EVERY", 30), ("AI_SUMMARY_MIN_MESSAGES", 6), ("AI_CONTEXT_MESSAGES", 20), ("AI_GROUP_CONTEXT_MESSAGES", 12), ("AI_CHAT_MAX_TOKENS", 700), ("AI_TPM", 0), ("AI_TOOL_STEPS", 2), ("AI_NOTES_MAX", 30), ("STT_MAX_SECONDS", 600)):
     setattr(Config, _name, _int(_name, getattr(Config, _name, _default)))
 for _name, _default in (("AI_TEMPERATURE", 0.7), ("AI_COMMENT_PROBABILITY", 0.3), ("AI_REACT_PROBABILITY", 0.1),
-                        ("AI_CONVERSATION_MINUTES", 5), ("AI_TYPING_CPS", 12)):
+                        ("AI_CONVERSATION_MINUTES", 5), ("AI_TYPING_CPS", 12), ("AI_SUMMARY_IDLE_MINUTES", 20)):
     setattr(Config, _name, float(_env(_name, getattr(Config, _name, _default))))
 Config.AI_ENABLED = _bool("AI_ENABLED", getattr(Config, "AI_ENABLED", True))
 Config.CAPTION_EDITOR = _bool("CAPTION_EDITOR", getattr(Config, "CAPTION_EDITOR", False))

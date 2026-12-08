@@ -290,7 +290,15 @@ class Config(object):
     AI_CONVERSATION_COOLDOWN = 90     # in a conversation, not addressed: at most one reply per N seconds
     AI_MEMBER_NAMES = None            # names people use for each other ("Max,Ann"): such messages are not for the bot
     AI_PAUSE_DEFAULT_MINUTES = 30     # "go have a smoke" without a time
-    AI_REFLECT_EVERY = 40             # every N group messages the persona may write a trait (0 = off)
+    AI_SUMMARY_IDLE_MINUTES = 20      # after this long without messages the persona updates its notes about the chat
+    AI_SUMMARY_EVERY = 30             # ...or after this many new messages (0 = only after a pause)
+    AI_SUMMARY_MIN_MESSAGES = 6       # fewer new messages are not worth a note
+    AI_CONTEXT_MESSAGES = 20          # latest messages sent to the model with every request (notes cover the rest)
+    AI_GROUP_CONTEXT_MESSAGES = 12    # group messages shown in a private chat with a member of that group
+    AI_CHAT_MAX_TOKENS = 700          # answer length limit for chat replies
+    AI_TPM = 0                        # provider's tokens per minute (Groq free: 6000-8000); spontaneous remarks wait
+    AI_FALLBACK_MODEL = ""            # model tried when the main one is rate limited, e.g. openai/gpt-oss-120b
+    AI_REASONING = None               # reasoning effort; None = "none" for qwen on Groq (thinking eats the budget)
     AI_PRIVATE_USERS = None           # who may chat with the persona in private: None = admins (ADMIN),
                                       # "123,456" = these ids, "all" = everyone, "off" = nobody
     AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit
