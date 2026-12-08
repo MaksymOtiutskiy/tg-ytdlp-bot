@@ -83,7 +83,7 @@ def save_history(chat_id, history):
 def set_summary(chat_id, summary, nicknames=None):
     doc = get(chat_id)
     with _lock:
-        doc["summary"] = (summary or "").strip()[:1500]
+        doc["summary"] = (summary or "").strip()[:2000]
         doc["pending"] = 0
         if nicknames:
             known = [n for n in doc.get("nicknames", []) if n]

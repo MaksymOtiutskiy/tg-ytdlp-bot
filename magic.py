@@ -273,7 +273,7 @@ if _allowed_groups:
         return None
     app.on_message(filters.group & filters.text)(_wrap_group(_guarded_text))
 
-    # AI buddy / voice: observe stickers, GIFs and voice messages in a separate handler group,
+    # AI buddy / voice: observe photos, videos, stickers, GIFs and voice messages in a separate handler group,
     # so they never take updates away from the downloader handlers above
     def _ai_media(a, m):
         if not _is_allowed_group(m):
@@ -288,7 +288,7 @@ if _allowed_groups:
         except Exception as _media_e:
             from HELPERS.logger import logger as _media_logger
             _media_logger.warning(f"[AI] media observe failed: {_media_e}")
-    app.on_message(filters.group & (filters.sticker | filters.animation | filters.voice | filters.video_note), group=7)(_ai_media)
+    app.on_message(filters.group & (filters.sticker | filters.animation | filters.voice | filters.video_note | filters.photo | filters.video), group=7)(_ai_media)
 
 
     # Map basic commands to url_distractor to mimic private behavior
@@ -307,6 +307,17 @@ def _private_voice(a, m):
         from HELPERS.logger import logger as _voice_logger
         _voice_logger.warning(f"[AI] private voice failed: {_voice_e}")
 app.on_message(filters.private & (filters.voice | filters.video_note), group=7)(_private_voice)
+
+
+# Photos, stickers and GIFs in private chats with the AI persona: looked at and answered
+def _private_picture(a, m):
+    try:
+        from HELPERS.ai_buddy import observe_private_media
+        observe_private_media(a, m)
+    except Exception as _pic_e:
+        from HELPERS.logger import logger as _pic_logger
+        _pic_logger.warning(f"[AI] private picture failed: {_pic_e}")
+app.on_message(filters.private & (filters.photo | filters.sticker | filters.animation), group=7)(_private_picture)
 
 ###########################################################
 #        /vid command (private and groups)

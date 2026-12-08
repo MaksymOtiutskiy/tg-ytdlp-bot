@@ -68,7 +68,8 @@ def configured() -> bool:
 @functools.lru_cache(maxsize=1)
 def _openai():
     from openai import OpenAI
-    kwargs = {"api_key": _api_key() or "none", "timeout": 60.0, "max_retries": 2}
+    # with a fallback model a rate limit should switch models at once, not wait out the retry delay
+    kwargs = {"api_key": _api_key() or "none", "timeout": 60.0, "max_retries": 0 if _cfg("AI_FALLBACK_MODEL") else 2}
     if _cfg("AI_BASE_URL"):
         kwargs["base_url"] = _cfg("AI_BASE_URL")
     return OpenAI(**kwargs)
@@ -238,3 +239,43 @@ def _complete_anthropic(system, messages, max_tokens, name=None) -> str:
         logger.info("[AI] Model declined to answer")
         return ""
     return "".join(block.text for block in response.content if block.type == "text")
+
+
+def see(prompt: str, jpeg: bytes, max_tokens: int = 120) -> str:
+    """
+    Describe a picture (JPEG bytes) with a vision model: AI_VISION_MODEL, or the main model when it can
+    see (on Groq, qwen3.x can). Returns '' when the model cannot see or anything fails.
+    """
+    import base64
+    if not configured() or not jpeg:
+        return ""
+    name = _cfg("AI_VISION_MODEL") or model()
+    data = base64.b64encode(jpeg).decode()
+    try:
+        if provider() == "anthropic":
+            response = _anthropic().messages.create(
+                model=name, max_tokens=max_tokens,
+                messages=[{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": data}},
+                    {"type": "text", "text": prompt}]}])
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                _record(getattr(usage, "input_tokens", 0) + getattr(usage, "output_tokens", 0))
+            return "".join(b.text for b in response.content if b.type == "text").strip()
+        kwargs = {}
+        effort = _reasoning(name)
+        if effort:
+            kwargs["reasoning_effort"] = effort
+        response = _openai().chat.completions.create(
+            model=name, max_tokens=max_tokens, temperature=0.2,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}}]}],
+            **kwargs)
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            _record(getattr(usage, "total_tokens", 0))
+        return _strip_thinking(response.choices[0].message.content or "") if response.choices else ""
+    except Exception as e:
+        logger.info(f"[AI] vision failed ({name}): {str(e)[:200]}")
+        return ""

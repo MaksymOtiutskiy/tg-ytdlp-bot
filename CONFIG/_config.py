@@ -299,6 +299,8 @@ class Config(object):
     AI_TPM = 0                        # provider's tokens per minute (Groq free: 6000-8000); spontaneous remarks wait
     AI_FALLBACK_MODEL = ""            # model tried when the main one is rate limited, e.g. openai/gpt-oss-120b
     AI_REASONING = None               # reasoning effort; None = "none" for qwen on Groq (thinking eats the budget)
+    AI_VISION = "on"                  # look at photos, stickers and GIFs (each file once, cached); "off" = only labels
+    AI_VISION_MODEL = ""              # model that sees pictures; empty = AI_MODEL (qwen3.x on Groq can)
     AI_PRIVATE_USERS = None           # who may chat with the persona in private: None = admins (ADMIN),
                                       # "123,456" = these ids, "all" = everyone, "off" = nobody
     AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit

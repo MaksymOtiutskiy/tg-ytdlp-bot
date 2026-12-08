@@ -108,6 +108,7 @@ _reply_times = {}         # chat_id -> deque[unix time]
 _pending_videos = {}      # (chat_id, message_id) -> metadata
 _video_meta = {}          # (chat_id, link message id) -> metadata, kept for replies to the video later
 _batches = {}             # chat_id -> {"depth": int, "metas": list, "reply_to": id}
+_pool_desc = {}           # sticker / GIF file_id -> what it shows (HELPERS/ai_vision.py)
 _lock = threading.RLock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -281,6 +282,7 @@ def _load_pools(chat_id):
         for fid in data.get("gifs", []):
             if fid not in gifs:
                 gifs.append(fid)
+        _pool_desc.update(data.get("desc") or {})
 
 
 def _save_pools(chat_id):
@@ -288,7 +290,10 @@ def _save_pools(chat_id):
     if not state_store.enabled():
         return
     with _lock:
-        data = {"stickers": [list(x) for x in _stickers.get(chat_id, [])], "gifs": list(_gifs.get(chat_id, []))}
+        stickers = [list(x) for x in _stickers.get(chat_id, [])]
+        gifs = list(_gifs.get(chat_id, []))
+        used = {x[0] for x in stickers} | set(gifs)
+        data = {"stickers": stickers, "gifs": gifs, "desc": {k: v for k, v in _pool_desc.items() if k in used}}
     threading.Thread(target=state_store.kv_set, args=(f"ai_pools:{chat_id}", data), daemon=True).start()
 
 
@@ -354,15 +359,39 @@ def _send_sticker(app, chat_id, emoji, reply_to=None, thread_id=None):
         pool = list(_stickers.get(chat_id, []))
     if not pool:
         return False
-    matching = [fid for fid, e in pool if emoji and e and emoji in e]
-    file_id = random.choice(matching or [fid for fid, _ in pool])
+    file_id = _pick(pool, emoji)
     try:
         app.send_sticker(chat_id, file_id, **_reply_kwargs(reply_to, thread_id))
         _mark_replied(chat_id)
+        emoji_of = dict(pool).get(file_id, "")
+        _remember(chat_id, _persona_name() or P.YOU, _label(P.STICKER.format(emoji=emoji_of).replace(" ]", "]"),
+                                                            _pool_desc.get(file_id)), own=True)
         return True
     except Exception as e:
         logger.warning(f"[AI] Failed to send sticker: {e}")
         return False
+
+
+def _pick(pool, want):
+    """A pool item (file_id) for an emoji or words: same emoji, else most words of its description."""
+    want = (want or "").strip()
+    items = [(x[0], x[1] if len(x) > 1 else "") for x in pool]
+    if want:
+        by_emoji = [fid for fid, e in items if e and (want in e or e in want)]
+        if by_emoji:
+            return random.choice(by_emoji)
+        words = {w for w in re.findall(r"\w{3,}", want.lower())}
+        if words:
+            scored = [(sum(w in (_pool_desc.get(fid) or "").lower() for w in words), fid) for fid, _ in items]
+            best = max(scored)[0] if scored else 0
+            if best:
+                return random.choice([fid for score, fid in scored if score == best])
+    return random.choice([fid for fid, _ in items])
+
+
+def _label(label, desc):
+    """'[photo]' + 'a cat on a vacuum' -> '[photo: a cat on a vacuum]'."""
+    return f"{label[:-1]}: {desc}]" if desc and label.endswith("]") else label
 
 
 def _send_gif(app, chat_id, reply_to=None, thread_id=None, query=None):
@@ -373,6 +402,7 @@ def _send_gif(app, chat_id, reply_to=None, thread_id=None, query=None):
         try:
             app.send_animation(chat_id, url, **_reply_kwargs(reply_to, thread_id))
             _mark_replied(chat_id)
+            _remember(chat_id, _persona_name() or P.YOU, _label(P.GIF, query), own=True)
             return True
         except Exception as e:
             logger.warning(f"[AI] Failed to send GIF from the internet: {e}")
@@ -381,9 +411,11 @@ def _send_gif(app, chat_id, reply_to=None, thread_id=None, query=None):
         pool = list(_gifs.get(chat_id, []))
     if not pool:
         return False
+    file_id = _pick([(f, "") for f in pool], query)
     try:
-        app.send_animation(chat_id, random.choice(pool), **_reply_kwargs(reply_to, thread_id))
+        app.send_animation(chat_id, file_id, **_reply_kwargs(reply_to, thread_id))
         _mark_replied(chat_id)
+        _remember(chat_id, _persona_name() or P.YOU, _label(P.GIF, _pool_desc.get(file_id) or query), own=True)
         return True
     except Exception as e:
         logger.warning(f"[AI] Failed to send GIF: {e}")
@@ -468,10 +500,17 @@ def _memory_text(chat_id) -> str:
     return P.MEMORY.format(summary=summary) if summary else ""
 
 
+def _habits(chat_id) -> str:
+    """Openings the persona used in two or more of its recent lines ("I'm a bot, not...")."""
+    starts = [" ".join(re.findall(r"\w+", t.lower())[:2]) for t in _own_recent(chat_id, 8)]
+    repeated = sorted({x for x in starts if x and starts.count(x) >= 2})
+    return P.HABITS.format(starts=", ".join(f"«{x}»" for x in repeated)) if repeated else ""
+
+
 def _think(chat_id, task: str, context: str = ""):
     """Ask the model; give it the bot's command list only if it asks for it with [[help]]."""
     system = _system_prompt(chat_id)  # stable: the provider caches it
-    content = _memory_text(chat_id) + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task)
+    content = _memory_text(chat_id) + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task + _habits(chat_id))
     messages = [{"role": "user", "content": content}]
     steps = int(_cfg("AI_TOOL_STEPS", 2) or 2)
     max_tokens = int(_cfg("AI_CHAT_MAX_TOKENS", 700) or 700)
@@ -682,6 +721,38 @@ def _nullcontext():
     yield
 
 
+def _forget(message, what):
+    """
+    [[forget topic]]: drop that topic from the notes and the recent lines. [[forget all]]: wipe the chat's
+    memory, only in private or for a bot admin in a group.
+    """
+    chat_id = message.chat.id
+    what = (what or "").strip()
+    user = getattr(message, "from_user", None)
+    admin = user is not None and str(user.id) in {str(x) for x in (_cfg("ADMIN", []) or [])}
+    if what.lower() in ("", "all", "everything", "усе", "все", "всё"):
+        if chat_id > 0 or admin:
+            ai_memory.forget(chat_id)
+            with _lock:
+                _history.pop(chat_id, None)
+            logger.info(f"[AI] {chat_id} memory wiped")
+        return
+    words = [w for w in re.findall(r"\w{3,}", what.lower())]
+    with _lock:
+        hist = _hist(chat_id)
+        kept = [i for i in hist if not any(w in i["text"].lower() for w in words)]
+        hist.clear()
+        hist.extend(kept)
+    ai_memory.save_history(chat_id, kept)
+    summary = ai_memory.get(chat_id).get("summary") or ""
+    if summary:
+        raw = ai_client.complete(P.FORGET_SYSTEM, [{"role": "user", "content": P.FORGET.format(summary=summary, what=what)}],
+                                 max_tokens=900)
+        if raw and raw.strip() != "-":
+            ai_memory.set_summary(chat_id, raw.strip())
+    logger.info(f"[AI] {chat_id} forgot about: {what[:80]}")
+
+
 def _send_poll(app, chat_id, arg, thread_id=None):
     """[[poll Question | option | option ...]] (a real Telegram poll, not anonymous)."""
     from pyrogram import types
@@ -727,7 +798,7 @@ def _run_actions(app, message, actions):
                 from HELPERS import chat_settings
                 site = (chat_settings.skip_site if name == "skip_site" else chat_settings.allow_site)(chat_id, arg)
                 logger.info(f"[AI] {chat_id} {name} {site}")
-            elif name in ("trait", "note"):
+            elif name in ("trait", "note") and _real_trait(arg):
                 from HELPERS import persona_store
                 threading.Thread(target=persona_store.add_trait, args=(arg,), daemon=True).start()
             elif name in ("download", "audio", "catchup"):
@@ -747,12 +818,7 @@ def _run_actions(app, message, actions):
                 app.send_dice(chat_id, (arg or "🎲").strip()[:2] or "🎲",
                               **_reply_kwargs(message.id, thread_id))
             elif name == "forget":
-                user = getattr(message, "from_user", None)
-                if chat_id > 0 or (user and str(user.id) in {str(x) for x in (_cfg("ADMIN", []) or [])}):
-                    ai_memory.forget(chat_id)
-                    with _lock:
-                        _history.pop(chat_id, None)
-                    logger.info(f"[AI] {chat_id} memory forgotten")
+                _forget(message, arg)
             elif name == "agent" and arg:
                 url = _URL_RE.search(arg)
                 if url and chat_id < 0:
@@ -921,8 +987,8 @@ def _name_patterns(chat_id):
     for name in names:
         for word in re.findall(r"\w+", name.lower()):
             if len(word) >= 4:
-                stems.add(word[:-1] if len(word) >= 6 else word)
-    return [re.compile(r"(?<!\w)" + re.escape(stem) + r"\w{0,3}(?!\w)", re.IGNORECASE) for stem in stems]
+                stems.add(word[:-2] if len(word) >= 6 else word)
+    return [re.compile(r"(?<!\w)" + re.escape(stem) + r"\w{0,4}(?!\w)", re.IGNORECASE) for stem in stems]
 
 
 def _answers_bot(app, message, text) -> bool:
@@ -1007,6 +1073,13 @@ def _conversation_cooldown_ok(chat_id) -> bool:
 _summarizing = set()
 
 
+def _real_trait(text) -> bool:
+    """The model sometimes copies the example instead of writing a trait."""
+    low = (text or "").strip().lower().strip(".")
+    return len(low) >= 8 and low not in {"one line", "text", "trait", "the trait", "one line trait", "..."} \
+        and not low.startswith(("one line", "<", "["))
+
+
 def _maybe_summarize(chat_id):
     every = int(_cfg("AI_SUMMARY_EVERY", 30) or 0)
     if every > 0 and ai_memory.get(chat_id).get("pending", 0) >= every:
@@ -1048,7 +1121,7 @@ def _summary_memory_job(chat_id):
             ai_memory.set_summary(chat_id, summary, nicknames)
             logger.info(f"[AI] {chat_id} memory updated ({len(summary)} chars, {pending} new messages)")
         for name, arg in actions:
-            if name in ("trait", "note") and arg and chat_id < 0:
+            if name in ("trait", "note") and _real_trait(arg) and chat_id < 0:
                 logger.info(f"[AI] {chat_id} trait: {arg[:200]}")
                 persona_store.add_trait(arg)
                 break
@@ -1259,33 +1332,93 @@ def _private_job(app, message, task):
 
 
 def observe_media(app, message):
-    """Stickers and GIFs people send: remembered as context and as material the bot can reuse."""
+    """
+    Photos, videos, stickers and GIFs people send: remembered with what is on them (ai_vision), stickers and
+    GIFs also as material the bot can reuse; answered when addressed or in a conversation.
+    """
     chat_id = getattr(message.chat, "id", None)
     if not _allowed_chat(chat_id):
         return
     sticker = getattr(message, "sticker", None)
     animation = getattr(message, "animation", None)
-    _load_pools(chat_id)
-    with _lock:
-        if sticker is not None and getattr(sticker, "file_id", None):
-            pool = _stickers.setdefault(chat_id, deque(maxlen=int(_cfg("AI_STICKER_POOL", 60) or 60)))
-            if all(fid != sticker.file_id for fid, _ in pool):
-                pool.append((sticker.file_id, getattr(sticker, "emoji", "") or ""))
-        if animation is not None and getattr(animation, "file_id", None):
-            pool = _gifs.setdefault(chat_id, deque(maxlen=int(_cfg("AI_GIF_POOL", 40) or 40)))
-            if animation.file_id not in pool:
-                pool.append(animation.file_id)
-    _save_pools(chat_id)
-    if sticker is not None:
-        _remember(chat_id, _author(message), P.STICKER.format(emoji=getattr(sticker, 'emoji', '') or '').replace(" ]", "]"), message.id)
-    elif animation is not None:
-        _remember(chat_id, _author(message), P.GIF, message.id)
+    if sticker is not None or animation is not None:
+        _load_pools(chat_id)
+        with _lock:
+            if sticker is not None and getattr(sticker, "file_id", None):
+                pool = _stickers.setdefault(chat_id, deque(maxlen=int(_cfg("AI_STICKER_POOL", 60) or 60)))
+                if all(fid != sticker.file_id for fid, _ in pool):
+                    pool.append((sticker.file_id, getattr(sticker, "emoji", "") or ""))
+            if animation is not None and getattr(animation, "file_id", None):
+                pool = _gifs.setdefault(chat_id, deque(maxlen=int(_cfg("AI_GIF_POOL", 40) or 40)))
+                if animation.file_id not in pool:
+                    pool.append(animation.file_id)
+        _save_pools(chat_id)
+    caption = (getattr(message, "caption", None) or "").strip()
+    _remember(chat_id, _author(message), _reply_context(app, message) + _media_label(message) + (" " + caption if caption else ""),
+              message.id, user_id=getattr(getattr(message, "from_user", None), "id", None), raw=caption or None)
     from HELPERS.group_helpers import paused_until
-    addressed = _is_addressed(app, message, getattr(message, "caption", "") or "")
-    if _chat_on(chat_id) and (addressed or (_in_conversation(chat_id) and paused_until(chat_id) is None)):
-        if _can_reply(chat_id, spontaneous=False):
-            task = P.MEDIA.format(author=_author(message))
-            _executor.submit(_respond, app, message, task)
+    addressed = bool(caption) and _is_addressed(app, message, caption)
+    answer = _chat_on(chat_id) and (addressed or (_in_conversation(chat_id) and paused_until(chat_id) is None)) \
+        and _can_reply(chat_id, spontaneous=False)
+    _executor.submit(_media_job, app, message, answer, addressed)
+    if not answer and caption and not _URL_RE.search(caption):
+        _maybe_glance(app, message)
+
+
+def _media_job(app, message, answer, addressed):
+    """Look at the picture first (so the answer knows what it is), then answer if it should."""
+    from HELPERS import ai_vision
+    chat_id = message.chat.id
+    desc = ai_vision.describe(app, message, force=answer)
+    if desc:
+        media = getattr(message, "sticker", None) or getattr(message, "animation", None)
+        if media is not None:
+            with _lock:
+                _pool_desc[media.file_id] = desc
+            _save_pools(chat_id)
+        _set_history_text(chat_id, message.id, _media_label(message))
+    if answer:
+        task = (P.ADDRESSED.format(author=_author(message), status="") if addressed
+                else P.MEDIA.format(author=_author(message)))
+        _respond(app, message, task, True, False, True, addressed)
+
+
+def _set_history_text(chat_id, message_id, label):
+    """Put the fresh picture label in place of the bare one in the remembered line."""
+    with _lock:
+        for item in reversed(_hist(chat_id)):
+            if item.get("id") == message_id:
+                for bare in ("[photo]", "[gif]", "[video", "[sticker"):
+                    at = item["text"].rfind(bare)
+                    if at >= 0:
+                        close = item["text"].find("]", at)
+                        item["text"] = (item["text"][:at] + label + item["text"][close + 1:])[:500]
+                        break
+                break
+        items = list(_hist(chat_id))
+    ai_memory.save_history(chat_id, items)
+
+
+def observe_private_media(app, message) -> bool:
+    """A photo, sticker or GIF in a private chat with the persona: looked at and answered."""
+    user = getattr(message, "from_user", None)
+    chat_id = message.chat.id
+    if not user or not ai_enabled() or not _private_allowed(user.id):
+        return False
+    from HELPERS import chat_settings
+    if not chat_settings.get(chat_id, "ai"):
+        return False
+    caption = (getattr(message, "caption", None) or "").strip()
+    _remember(chat_id, _author(message), _reply_context(app, message) + _media_label(message) + (" " + caption if caption else ""),
+              message.id, user_id=user.id, raw=caption or None)
+
+    def job():
+        from HELPERS import ai_vision
+        if ai_vision.describe(app, message, force=True):
+            _set_history_text(chat_id, message.id, _media_label(message))
+        _private_job(app, message, P.PRIVATE.format(author=_author(message)))
+    _executor.submit(job)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1362,6 +1495,14 @@ def after_video(func):
 # ---------------------------------------------------------------------------
 
 def _media_label(msg) -> str:
+    """'[photo: what is on it]' when the picture was seen before, '[photo]' otherwise (never asks the model)."""
+    from HELPERS import ai_vision
+    media = next((getattr(msg, a, None) for a in ("photo", "sticker", "animation", "video", "video_note")
+                  if getattr(msg, a, None) is not None), None)
+    return _label(_plain_media_label(msg), ai_vision.cached(getattr(media, "file_unique_id", None)))
+
+
+def _plain_media_label(msg) -> str:
     video = getattr(msg, "video", None) or getattr(msg, "video_note", None)
     if video is not None:
         name = getattr(video, "file_name", None)
