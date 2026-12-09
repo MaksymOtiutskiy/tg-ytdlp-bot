@@ -38,7 +38,7 @@ def _collection():
 
 
 def _empty():
-    return {"history": [], "summary": "", "pending": 0, "last_at": 0.0, "nicknames": []}
+    return {"history": [], "summary": "", "pending": 0, "last_at": 0.0, "nicknames": [], "title": "", "rules": []}
 
 
 def get(chat_id) -> dict:
@@ -93,6 +93,17 @@ def set_summary(chat_id, summary, nicknames=None):
             doc["nicknames"] = known[-8:]
         _dirty.add(int(chat_id))
     flush()
+
+
+def set_field(chat_id, key, value):
+    """Title of the chat, the admin's standing rules and the like."""
+    doc = get(chat_id)
+    with _lock:
+        if doc.get(key) == value:
+            return
+        doc[key] = value
+        _dirty.add(int(chat_id))
+    _start_loop()
 
 
 def forget(chat_id):

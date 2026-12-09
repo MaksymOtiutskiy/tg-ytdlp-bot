@@ -103,19 +103,75 @@ def text_language(text: str) -> str:
     return "en"
 
 
-def _edge_voice(text: str, voice: str = "") -> str:
+_VOICE_RE = re.compile(r"^[a-z]{2,3}-[A-Z]{2}-\w+Neural$")
+_chosen = {}  # language -> {"voice", "rate", "pitch"} the persona picked for itself
+
+
+def _persona_voice(language: str) -> dict:
+    """
+    Without TTS_VOICE the persona picks its own voice once per language: the model reads its character and
+    the edge-tts voices that can speak the language (multilingual ones included) and chooses a voice, speed
+    and pitch. Kept in MongoDB (kv "ai_voice:<language>"), so it is chosen once.
+    """
+    if language in _chosen:
+        return _chosen[language]
+    from HELPERS import state_store
+    stored = state_store.kv_get(f"ai_voice:{language}") if state_store.enabled() else None
+    if isinstance(stored, dict) and _VOICE_RE.match(str(stored.get("voice", ""))):
+        _chosen[language] = stored
+        return stored
+    choice = {}
+    try:
+        import json
+        import edge_tts
+        from HELPERS import ai_client, persona_store
+        from HELPERS import ai_prompts as P
+        voices = asyncio.run(edge_tts.list_voices())
+        fitting = [v for v in voices if v.get("Locale", "").lower().startswith(language + "-")
+                   or "Multilingual" in v.get("ShortName", "")]
+        lines = "\n".join(f"{v['ShortName']} ({v.get('Gender', '')}; "
+                          f"{', '.join(v.get('VoiceTag', {}).get('VoicePersonalities', []) or [])})" for v in fitting[:60])
+        raw = ai_client.complete(P.PICK_VOICE_SYSTEM.format(character=(persona_store.get_text() or "")[-2500:]),
+                                 [{"role": "user", "content": P.PICK_VOICE.format(language=language, voices=lines)}],
+                                 max_tokens=200)
+        found = json.loads(re.search(r"\{.*\}", raw or "", re.DOTALL).group(0))
+        names = {v["ShortName"] for v in fitting}
+        if found.get("voice") in names:
+            rate = found.get("rate", "+0%") if re.match(r"^[+-]\d{1,2}%$", str(found.get("rate", ""))) else "+0%"
+            pitch = found.get("pitch", "+0Hz") if re.match(r"^[+-]\d{1,2}Hz$", str(found.get("pitch", ""))) else "+0Hz"
+            choice = {"voice": found["voice"], "rate": rate, "pitch": pitch}
+            logger.info(f"[VOICE] persona picked {choice} for {language}")
+            if state_store.enabled():
+                state_store.kv_set(f"ai_voice:{language}", choice)
+    except Exception as e:
+        logger.info(f"[VOICE] could not pick a voice for {language}: {e}")
+    _chosen[language] = choice
+    return choice
+
+
+def _edge_settings(text: str, voice: str = ""):
+    """(voice, rate, pitch): an explicit voice, TTS_VOICE, the persona's own pick, or a default for the language."""
+    rate, pitch = _cfg("TTS_RATE", "+0%"), _cfg("TTS_PITCH", "+0Hz")
     voice = voice or _cfg("TTS_VOICE", "")
-    if voice and re.match(r"^[a-z]{2,3}-[A-Z]{2}-\w+Neural$", voice):
-        return voice
-    return _EDGE_VOICES.get(text_language(text), "en-US-GuyNeural")
+    if voice and _VOICE_RE.match(voice):
+        return voice, rate, pitch
+    language = text_language(text)
+    own = _persona_voice(language)
+    if own:
+        return own["voice"], own.get("rate", rate), own.get("pitch", pitch)
+    return _EDGE_VOICES.get(language, "en-US-GuyNeural"), rate, pitch
+
+
+def _edge_voice(text: str, voice: str = "") -> str:
+    return _edge_settings(text, voice)[0]
 
 
 def _speak_edge(text, out_path, voice=""):
     import edge_tts
+    name, rate, pitch = _edge_settings(text, voice)
 
     async def _run():
-        communicate = edge_tts.Communicate(text, _edge_voice(text, voice), rate=_cfg("TTS_RATE", "+0%"),
-                                           pitch=_cfg("TTS_PITCH", "+0Hz"))
+        communicate = edge_tts.Communicate(text, name, rate=rate, pitch=pitch)
         await communicate.save(out_path)
     asyncio.run(_run())
 

@@ -301,6 +301,13 @@ class Config(object):
     AI_REASONING = None               # reasoning effort; None = "none" for qwen on Groq (thinking eats the budget)
     AI_VISION = "on"                  # look at photos, stickers and GIFs (each file once, cached); "off" = only labels
     AI_VISION_MODEL = ""              # model that sees pictures; empty = AI_MODEL (qwen3.x on Groq can)
+    AI_LEARN_EVERY = 25               # learn the chat's phrasing and impressions of people every N human messages (0 = off)
+    AI_LEARN_PROFILES = "on"          # keep per-chat impressions of how each person talks; "off" = phrasing only
+    AI_LEARN_MAX_STYLES = 60          # phrasing habits kept per chat (the rarest are dropped)
+    AI_STICKER_COOLDOWN = 4           # a sticker sent within the last N stickers is less likely to be picked again
+    AI_VISION_BASE_URL = ""           # optional separate OpenAI-compatible vision service (e.g. Gemini free tier)
+    AI_VISION_API_KEY = ""            # its key (set in the environment, never in this file)
+    AI_VIDEO_AUDIO_SECONDS = 45       # seconds of a video's sound transcribed for a comment (0 = none)
     AI_PRIVATE_USERS = None           # who may chat with the persona in private: None = admins (ADMIN),
                                       # "123,456" = these ids, "all" = everyone, "off" = nobody
     AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit
@@ -321,6 +328,12 @@ class Config(object):
     TTS_API_KEY = None
     TTS_MODEL = None
     CIRCLE_IMAGE = None               # picture for round video messages (default: the bot's profile photo)
+    # AI agent sandbox (HELPERS/agent_sandbox.py = WASI, HELPERS/sandbox_docker.py = Docker)
+    AGENT_SANDBOX = "auto"            # auto = Docker if the docker CLI reaches a daemon, else WASI (no run_shell);
+                                      # docker = same, but warns when Docker is missing; wasi = never Docker
+    AGENT_DOCKER_IMAGE = "tg-bot-sandbox"  # tg-bot-sandbox = built once from docker/sandbox/ (python 3.12 + ffmpeg);
+                                      # any other image is pulled as usual
+    AGENT_DOCKER_NETWORK = "off"      # on = the container gets internet (pip/apt inside it); off = --network none
     #######################################################
     # Dashboard configuration
     DASHBOARD_PORT = 5555

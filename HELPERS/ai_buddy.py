@@ -29,6 +29,7 @@ from contextlib import contextmanager
 
 from CONFIG.config import Config
 from HELPERS import ai_client
+from HELPERS import ai_learn
 from HELPERS import ai_memory
 from HELPERS import ai_prompts as P
 from HELPERS.logger import logger
@@ -109,6 +110,7 @@ _pending_videos = {}      # (chat_id, message_id) -> metadata
 _video_meta = {}          # (chat_id, link message id) -> metadata, kept for replies to the video later
 _batches = {}             # chat_id -> {"depth": int, "metas": list, "reply_to": id}
 _pool_desc = {}           # sticker / GIF file_id -> what it shows (HELPERS/ai_vision.py)
+_sent_stickers = {}       # chat_id -> deque of sticker file_ids the persona sent lately
 _lock = threading.RLock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -157,13 +159,37 @@ def _remember(chat_id, author, text, message_id=None, own=False, user_id=None, r
         return
     hist = _hist(chat_id)
     with _lock:
-        hist.append({"id": message_id, "author": author, "text": text[:500], "uid": user_id,
+        hist.append({"id": message_id, "author": author, "text": text[:500], "uid": user_id, "admin": _is_admin(user_id),
                      "raw": (raw or "")[:500] if raw and raw != text else None,
                      "links": _URL_RE.findall(text), "own": own, "at": int(time.time())})
         items = list(hist)
     ai_memory.touch(chat_id, items)
     if not own:
         _maybe_summarize(chat_id)
+        if int(chat_id) < 0:
+            ai_learn.maybe_learn(chat_id, items)  # the chat's phrasing and how to talk with each person
+
+
+def _is_admin(user_id) -> bool:
+    return bool(user_id) and str(user_id) in {str(x) for x in (_cfg("ADMIN", []) or [])}
+
+
+def _where(chat_id) -> str:
+    """Which chat this is, who is here, and the admin's standing rules for it."""
+    memory = ai_memory.get(chat_id)
+    if int(chat_id) < 0:
+        with _lock:
+            names = sorted({i["author"] for i in _hist(chat_id) if not i.get("own")})
+        members = P.WHERE_MEMBERS.format(names=", ".join(names[:12])) if names else ""
+        text = P.WHERE_GROUP.format(title=memory.get("title") or "?", members=members)
+    else:
+        with _lock:
+            author = next((i["author"] for i in reversed(_hist(chat_id)) if not i.get("own")), P.SOMEONE)
+        text = P.WHERE_PRIVATE.format(author=author)
+    rules = [r for r in memory.get("rules") or [] if r]
+    if rules:
+        text += P.RULES.format(rules="\n".join(f"- {r}" for r in rules))
+    return text + "\n"
 
 
 def _transcript(chat_id, count=None) -> str:
@@ -172,7 +198,8 @@ def _transcript(chat_id, count=None) -> str:
     with _lock:
         items = list(_hist(chat_id))
     start = max(0, len(items) - count)
-    return "\n".join(f"#{n} " + (P.YOU + " " if i.get("own") else "") + f"{i['author']}: {i['text'][:300]}"
+    return "\n".join(f"#{n} " + (P.YOU + " " if i.get("own") else "") + i["author"]
+                     + (P.ADMIN_MARK if i.get("admin") else "") + f": {i['text'][:300]}"
                      for n, i in enumerate(items[start:], start + 1)) or P.QUIET
 
 
@@ -359,7 +386,11 @@ def _send_sticker(app, chat_id, emoji, reply_to=None, thread_id=None):
         pool = list(_stickers.get(chat_id, []))
     if not pool:
         return False
-    file_id = _pick(pool, emoji)
+    with _lock:
+        recent = list(_sent_stickers.setdefault(chat_id, deque(maxlen=12)))
+    file_id = ai_learn.pick_sticker([(f, e, _pool_desc.get(f) or "") for f, e in pool], emoji, recent) or _pick(pool, emoji)
+    with _lock:
+        _sent_stickers[chat_id].append(file_id)
     try:
         app.send_sticker(chat_id, file_id, **_reply_kwargs(reply_to, thread_id))
         _mark_replied(chat_id)
@@ -510,7 +541,10 @@ def _habits(chat_id) -> str:
 def _think(chat_id, task: str, context: str = ""):
     """Ask the model; give it the bot's command list only if it asks for it with [[help]]."""
     system = _system_prompt(chat_id)  # stable: the provider caches it
-    content = _memory_text(chat_id) + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task + _habits(chat_id))
+    with _lock:
+        uids = list(dict.fromkeys(i.get("uid") for i in list(_hist(chat_id))[-20:] if i.get("uid") and not i.get("own")))
+    learned = (ai_learn.expressions_hint(chat_id) + ai_learn.profiles_hint(chat_id, uids)) if int(chat_id) < 0 else ""
+    content = _where(chat_id) + _memory_text(chat_id) + learned + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task + _habits(chat_id))
     messages = [{"role": "user", "content": content}]
     steps = int(_cfg("AI_TOOL_STEPS", 2) or 2)
     max_tokens = int(_cfg("AI_CHAT_MAX_TOKENS", 700) or 700)
@@ -733,6 +767,7 @@ def _forget(message, what):
     if what.lower() in ("", "all", "everything", "усе", "все", "всё"):
         if chat_id > 0 or admin:
             ai_memory.forget(chat_id)
+            ai_learn.forget_chat(chat_id)
             with _lock:
                 _history.pop(chat_id, None)
             logger.info(f"[AI] {chat_id} memory wiped")
@@ -819,6 +854,19 @@ def _run_actions(app, message, actions):
                               **_reply_kwargs(message.id, thread_id))
             elif name == "forget":
                 _forget(message, arg)
+            elif name in ("rule", "unrule") and arg:
+                user = getattr(message, "from_user", None)
+                if user is None or not _is_admin(user.id):
+                    logger.info(f"[AI] {chat_id} {name} ignored: not from an admin")
+                    continue
+                rules = list(ai_memory.get(chat_id).get("rules") or [])
+                if name == "rule":
+                    rules = (rules + [arg[:200]])[-10:]
+                else:
+                    words = set(re.findall(r"\w{3,}", arg.lower()))
+                    rules = [r for r in rules if len(words & set(re.findall(r"\w{3,}", r.lower()))) < max(1, len(words) // 2)]
+                ai_memory.set_field(chat_id, "rules", rules)
+                logger.info(f"[AI] {chat_id} rules now: {rules}")
             elif name == "agent" and arg:
                 url = _URL_RE.search(arg)
                 if url and chat_id < 0:
@@ -1144,6 +1192,9 @@ def observe_group_message(app, message, text=None, source="text"):
     text = (text if text is not None else (getattr(message, "text", None) or getattr(message, "caption", None) or "")).strip()
     if not text or not _allowed_chat(chat_id):
         return
+    title = getattr(message.chat, "title", None)
+    if title:
+        ai_memory.set_field(chat_id, "title", title)
     label = P.VOICE + text if source == "voice" else text
     _remember(chat_id, _author(message), _reply_context(app, message) + label, message.id,
               user_id=getattr(getattr(message, "from_user", None), "id", None), raw=text)
@@ -1249,8 +1300,7 @@ def _maybe_glance(app, message):
             return
         unread = _unread[chat_id]
     attention = _attention(chat_id)
-    chance = min(0.9, base * (1 + 2 * attention) * min(3.0, 1 + unread / 5))
-    if random.random() >= chance:
+    if not ai_learn.should_glance(base, attention, unread, False):
         return
     low, high = (float(x) for x in (str(_cfg("AI_GLANCE_DELAY", "20-150")).split("-") + ["150"])[:2])
     delay = random.uniform(low, high) / (1 + attention)
@@ -1450,9 +1500,23 @@ def remember_video(message, info_dict):
         chat_id = message.chat.id
         if not _chat_on(chat_id) or not _allowed_chat(chat_id) or not isinstance(info_dict, dict):
             return
+        meta = _compact_metadata(info_dict)
+        # decide now whether to comment: the file is still on disk, so cut frames and the first seconds of sound
+        probability = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
+        if random.random() < probability and _can_reply(chat_id, spontaneous=True):
+            meta["_comment"] = True
+            path = _downloaded_path(info_dict)
+            if path:
+                import tempfile
+                from HELPERS import ai_vision
+                folder = tempfile.mkdtemp(prefix="vid-")
+                samples = ai_vision.video_samples(path, folder, info_dict.get("duration") or 0)
+                if samples:
+                    meta["_samples"] = samples
+                    meta["_folder"] = folder
         with _lock:
-            _pending_videos[(chat_id, message.id)] = _compact_metadata(info_dict)
-            _video_meta[(chat_id, message.id)] = _pending_videos[(chat_id, message.id)]
+            _pending_videos[(chat_id, message.id)] = meta
+            _video_meta[(chat_id, message.id)] = meta
             while len(_video_meta) > 200:
                 _video_meta.pop(next(iter(_video_meta)))
             if len(_pending_videos) > 50:
@@ -1461,7 +1525,24 @@ def remember_video(message, info_dict):
         logger.debug(f"[AI] remember_video failed: {e}")
 
 
+def _downloaded_path(info_dict):
+    hints = [info_dict.get("_filename"), info_dict.get("filepath")]
+    hints += [d.get("filepath") or d.get("_filename") for d in info_dict.get("requested_downloads") or []]
+    return next((h for h in hints if h and os.path.isfile(h)), None)
+
+
 def _comment_job(app, message, meta):
+    import shutil
+    from HELPERS import ai_vision
+    meta = dict(meta)
+    samples, folder = meta.pop("_samples", None), meta.pop("_folder", None)
+    meta.pop("_comment", None)
+    try:
+        if samples:
+            meta.update(ai_vision.analyze_samples(samples, meta.get("title") or ""))
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     task = P.COMMENT.format(author=_author(message), meta=json.dumps(meta, ensure_ascii=False)[:3000])
     _respond(app, message, task)
 
@@ -1478,13 +1559,17 @@ def after_video(func):
                 with _lock:
                     meta = _pending_videos.pop((chat_id, message.id), None)
                     state = _batches.get(chat_id)
-                    if meta and state is not None:
-                        state["metas"].append(meta)
+                    if meta and state is not None:  # part of a batch: one summary later, no samples needed
+                        if meta.get("_folder"):
+                            import shutil
+                            shutil.rmtree(meta["_folder"], ignore_errors=True)
+                        state["metas"].append({k: v for k, v in meta.items() if not k.startswith("_")})
                         meta = None
-                probability = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
-                if (meta and _chat_on(chat_id) and random.random() < probability
-                        and _can_reply(chat_id, spontaneous=True)):
+                if meta and meta.get("_comment") and _chat_on(chat_id):
                     _executor.submit(_comment_job, app, message, meta)
+                elif meta and meta.get("_folder"):
+                    import shutil
+                    shutil.rmtree(meta["_folder"], ignore_errors=True)
             except Exception as e:
                 logger.debug(f"[AI] after_video hook failed: {e}")
     return wrapper

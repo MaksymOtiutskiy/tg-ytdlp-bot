@@ -241,10 +241,19 @@ def _complete_anthropic(system, messages, max_tokens, name=None) -> str:
     return "".join(block.text for block in response.content if block.type == "text")
 
 
+@functools.lru_cache(maxsize=1)
+def _vision_client():
+    from openai import OpenAI
+    return OpenAI(api_key=_cfg("AI_VISION_API_KEY") or "none", base_url=_cfg("AI_VISION_BASE_URL"),
+                  timeout=60.0, max_retries=1)
+
+
 def see(prompt: str, jpeg: bytes, max_tokens: int = 120) -> str:
     """
     Describe a picture (JPEG bytes) with a vision model: AI_VISION_MODEL, or the main model when it can
-    see (on Groq, qwen3.x can). Returns '' when the model cannot see or anything fails.
+    see (on Groq, qwen3.x can). AI_VISION_BASE_URL / AI_VISION_API_KEY send pictures to another OpenAI-compatible
+    service instead (e.g. Gemini's free tier: https://generativelanguage.googleapis.com/v1beta/openai/), which
+    keeps the chat model's token budget for talking. Returns '' when the model cannot see or anything fails.
     """
     import base64
     if not configured() or not jpeg:
@@ -252,6 +261,13 @@ def see(prompt: str, jpeg: bytes, max_tokens: int = 120) -> str:
     name = _cfg("AI_VISION_MODEL") or model()
     data = base64.b64encode(jpeg).decode()
     try:
+        if _cfg("AI_VISION_BASE_URL"):  # a separate (e.g. free) vision service, OpenAI-compatible
+            response = _vision_client().chat.completions.create(
+                model=name, max_tokens=max_tokens, temperature=0.2,
+                messages=[{"role": "user", "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}}]}])
+            return _strip_thinking(response.choices[0].message.content or "") if response.choices else ""
         if provider() == "anthropic":
             response = _anthropic().messages.create(
                 model=name, max_tokens=max_tokens,

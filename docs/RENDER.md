@@ -107,6 +107,18 @@ there is no default provider. In allowed groups it:
 - sees photos, stickers, GIFs and video thumbnails: each file is described once by a vision model (four
   frames of a GIF in one picture) and the description is cached, so it knows what people send and what it
   sends itself, and picks stickers and GIFs by meaning (`AI_VISION`, `AI_VISION_MODEL`);
+- understands videos: for a comment on a video it downloaded (or a video someone sent and it answers) it looks
+  at four frames in one picture and reads the first `AI_VIDEO_AUDIO_SECONDS` (45) seconds of the sound with
+  the same speech-to-text as voice messages; samples are cut while the file is on disk, only when it is
+  going to comment;
+- learns the chat: every `AI_LEARN_EVERY` (25) messages one request picks up how people here phrase things
+  (it borrows a few of those turns of phrase) and keeps a short profile of each person for talking with them:
+  how they talk and joke, what they like and what annoys them, never personal data; profiles stay in that
+  group (`AI_LEARN_PROFILES=off` turns them off);
+- knows where it is: the group's name and who is in it; messages of bot admins are marked, it follows their
+  direct instructions and keeps their standing rules for the chat ("from now on...");
+- picks its own voice: without `TTS_VOICE` it reads its character once and chooses an edge-tts voice (also
+  multilingual ones), speed and pitch, kept in MongoDB;
 - starts polls and throws dice when the chat argues or chooses;
 - can talk: a voice message or a round video message ("say it", or on its own when a spoken line is
   funnier), see "Voice replies" below;
@@ -149,6 +161,8 @@ there is no default provider. In allowed groups it:
 | `AI_REASONING` | empty: reasoning effort; for qwen on Groq it is `none` by default, since thinking used most of the token budget (`default` keeps the provider's) |
 | `AI_VISION` | `on`: describe photos, stickers and GIFs with a vision model (about 1300 tokens a picture on qwen, each file once, only while the token budget allows); `off` = only "[photo]" labels |
 | `AI_VISION_MODEL` | empty: the model that looks at pictures; empty = `AI_MODEL` (qwen3.x on Groq sees images) |
+| `AI_VISION_BASE_URL` / `AI_VISION_API_KEY` | empty: send pictures to another OpenAI-compatible service instead of the chat model, e.g. Gemini's free tier `https://generativelanguage.googleapis.com/v1beta/openai/` with `AI_VISION_MODEL=gemini-2.5-flash`; keeps the chat model's token budget for talking |
+| `AI_VIDEO_AUDIO_SECONDS` | `45`: seconds of a video's sound turned into text for a comment (`0` = none) |
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |
@@ -209,6 +223,27 @@ Opus voice and the 384×384 circle (the bot's profile photo with a sound wave).
 | `TTS_RATE`, `TTS_PITCH` | edge-tts speed and pitch, e.g. `+10%`, `-5Hz` |
 | `TTS_BASE_URL`, `TTS_API_KEY`, `TTS_MODEL` | an OpenAI-compatible speech API instead of edge-tts |
 | `CIRCLE_IMAGE` | picture for circles instead of the profile photo |
+
+### Agent sandbox
+
+The AI agent runs code in a sandbox that sees only its own task folder (never the bot's code, `.env.local`,
+cookies or the rest of the disk, and none of the bot's environment variables).
+
+- **WASI** (`HELPERS/agent_sandbox.py`, used on Render, where Docker is not available): CPython compiled to
+  WebAssembly, pure Python only (`run_python`, `install_package` for pure-Python wheels), no network.
+- **Docker** (`HELPERS/sandbox_docker.py`, at home with Docker Desktop or Docker Engine): every call is a fresh
+  container with only the task folder mounted at `/work`, read-only root, `/tmp` in memory, no network,
+  512 MB / 1 CPU / 256 processes, no capabilities, non-root. The agent gets `run_shell` (any command) and
+  `run_python` runs real CPython there, so compiled packages and CLI tools work. The image `tg-bot-sandbox`
+  (python:3.12-slim + ffmpeg, `docker/sandbox/Dockerfile`) is built the first time it is needed.
+
+| Variable | Meaning |
+|---|---|
+| `AGENT_SANDBOX` | `auto` (default): Docker when the docker CLI reaches a daemon, else WASI without `run_shell`; `docker`: the same, with a warning when Docker is missing; `wasi`: never Docker |
+| `AGENT_DOCKER_IMAGE` | image for the container, default `tg-bot-sandbox` (built locally); any other name is pulled |
+| `AGENT_DOCKER_NETWORK` | `on` gives the container internet (pip/apt inside it); default off (`--network none`). With it on, code in the container can also reach your home network |
+
+On Windows the user running the bot must be in the `docker-users` group (sign out and in after adding it).
 
 ## Persistent state (MongoDB)
 
