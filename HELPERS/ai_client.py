@@ -241,36 +241,75 @@ def _complete_anthropic(system, messages, max_tokens, name=None) -> str:
     return "".join(block.text for block in response.content if block.type == "text")
 
 
-_GEMINI_OPENAI = "https://generativelanguage.googleapis.com/v1beta/openai/"
+# Separate vision services: any OpenAI-compatible endpoint works; these are the presets.
+# provider: (base URL, cheap default vision model)
+VISION_PRESETS = {
+    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-flash-lite-latest"),
+    "groq": ("https://api.groq.com/openai/v1", "qwen/qwen3.8-27b"),
+    "openrouter": ("https://openrouter.ai/api/v1", "openrouter/free"),
+    "openai": ("https://api.openai.com/v1", "gpt-4.1-mini"),
+    "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest"),
+}
+# key prefix -> provider, longest first (sk-or- before sk-)
+_KEY_PREFIXES = (("sk-or-", "openrouter"), ("AIza", "gemini"), ("gsk_", "groq"), ("sk-", "openai"))
+
+
+def _vision_key():
+    return _cfg("AI_VISION_API_KEY") or _cfg("GEMINI_API_KEY")
+
+
+def vision_provider():
+    """AI_VISION_PROVIDER, else guessed from the key's prefix; None when there is no separate service."""
+    name = (_cfg("AI_VISION_PROVIDER", "") or "").strip().lower()
+    if name:
+        return name
+    key = _vision_key()
+    if key:
+        if not _cfg("AI_VISION_API_KEY"):  # only GEMINI_API_KEY is set
+            return "gemini"
+        for prefix, guess in _KEY_PREFIXES:
+            if key.startswith(prefix):
+                return guess
+    return "custom" if _cfg("AI_VISION_BASE_URL") else ("gemini" if key else None)
 
 
 def vision_separate() -> bool:
-    """Pictures go to their own service (AI_VISION_BASE_URL, or Gemini when only a key is given)."""
-    return bool(_cfg("AI_VISION_BASE_URL") or _cfg("AI_VISION_API_KEY") or _cfg("GEMINI_API_KEY"))
+    """Pictures go to their own OpenAI-compatible service (a preset or AI_VISION_BASE_URL)."""
+    return bool(_cfg("AI_VISION_BASE_URL") or _vision_key() or _cfg("AI_VISION_PROVIDER"))
+
+
+def _vision_settings():
+    """(provider, base URL, model) of the separate vision service; AI_VISION_BASE_URL / AI_VISION_MODEL win."""
+    name = vision_provider()
+    base, default = VISION_PRESETS.get(name, (None, None))
+    return name, _cfg("AI_VISION_BASE_URL") or base, _cfg("AI_VISION_MODEL") or default
 
 
 @functools.lru_cache(maxsize=1)
 def _vision_client():
     from openai import OpenAI
-    return OpenAI(api_key=_cfg("AI_VISION_API_KEY") or _cfg("GEMINI_API_KEY") or "none",
-                  base_url=_cfg("AI_VISION_BASE_URL") or _GEMINI_OPENAI, timeout=60.0, max_retries=1)
+    name, base, chosen = _vision_settings()
+    if not base:
+        logger.warning(f"[AI] vision provider '{name}' is unknown: set AI_VISION_BASE_URL")
+    logger.info(f"[AI] vision uses {name} ({base}), model {chosen or model()}")
+    return OpenAI(api_key=_vision_key() or "none", base_url=base, timeout=60.0, max_retries=1)
 
 
 def see(prompt: str, jpeg: bytes, max_tokens: int = 120) -> str:
     """
     Describe a picture (JPEG bytes) with a vision model: AI_VISION_MODEL, or the main model when it can
-    see (on Groq, qwen3.x can). AI_VISION_BASE_URL / AI_VISION_API_KEY send pictures to another OpenAI-compatible
-    service instead (e.g. Gemini's free tier: https://generativelanguage.googleapis.com/v1beta/openai/), which
+    see (on Groq, qwen3.x can). AI_VISION_API_KEY (with AI_VISION_PROVIDER, or the provider guessed from the key)
+    or AI_VISION_BASE_URL send pictures to another OpenAI-compatible service instead (see VISION_PRESETS), which
     keeps the chat model's token budget for talking. Returns '' when the model cannot see or anything fails.
     """
     import base64
     if not configured() or not jpeg:
         return ""
-    google = vision_separate() and not _cfg("AI_VISION_BASE_URL")
-    name = _cfg("AI_VISION_MODEL") or ("gemini-flash-lite-latest" if google else model())
+    separate = vision_separate()
+    name = (_vision_settings()[2] if separate else _cfg("AI_VISION_MODEL")) or model()
     data = base64.b64encode(jpeg).decode()
     try:
-        if vision_separate():  # a separate (e.g. free) vision service, OpenAI-compatible
+        if separate:  # a separate (e.g. free) vision service, OpenAI-compatible
             response = _vision_client().chat.completions.create(
                 model=name, max_tokens=max_tokens, temperature=0.2,
                 messages=[{"role": "user", "content": [

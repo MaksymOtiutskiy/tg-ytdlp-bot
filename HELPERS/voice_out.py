@@ -1,10 +1,17 @@
 """
 The bot speaks: text -> voice message, or a round video message ("circle").
 
-Speech, first backend that works:
-1. edge-tts (pip package, free, no key; neural voices for most languages).
-2. Any OpenAI-compatible /audio/speech API: TTS_BASE_URL, TTS_API_KEY, TTS_MODEL, TTS_VOICE
-   (OpenAI tts-1 / gpt-4o-mini-tts, a local server, ...).
+Speech engines; TTS_PROVIDER picks the first one to try (auto | gemini | edge | openai | qwen), the rest are fallbacks:
+- gemini: Google's speech models (GEMINI_API_KEY); follows a manner and the mood of each line.
+- edge: edge-tts (pip package, free, no key; neural voices for most languages).
+- openai: any OpenAI-compatible /audio/speech API: TTS_BASE_URL, TTS_API_KEY, TTS_MODEL, TTS_VOICE
+  (OpenAI tts-1 / gpt-4o-mini-tts, a local server, ...).
+- qwen: Qwen3-TTS through its public Hugging Face Space, no key (TTS_QWEN_SPACE, TTS_QWEN_SPEAKER, HF_TOKEN);
+  only when chosen, as the Space is shared and has no Ukrainian.
+auto = gemini when a key is set, else edge, else openai.
+
+A line may carry a mood ([[voice angry | text]]) and inline cues ([laughs], [shouting], [whispers], [pause]);
+engines that cannot act them out get the plain words.
 
   TTS_VOICE      voice name; for edge-tts e.g. uk-UA-OstapNeural, en-US-GuyNeural, ru-RU-DmitryNeural.
                  Empty: picked from the language of the text.
@@ -79,7 +86,13 @@ def gemini_key() -> str:
 
 
 def _gemini_available() -> bool:
-    return bool(gemini_key()) and str(_cfg("TTS_PROVIDER", "auto")).lower() in ("auto", "gemini")
+    return bool(gemini_key())
+
+
+def _provider() -> str:
+    """TTS_PROVIDER: auto (Gemini when a key is set, else edge-tts, else the API) or gemini / edge / openai / qwen."""
+    value = str(_cfg("TTS_PROVIDER", "auto") or "auto").lower().strip()
+    return {"api": "openai", "edge-tts": "edge", "google": "gemini"}.get(value, value)
 
 
 def enabled() -> bool:
@@ -88,14 +101,48 @@ def enabled() -> bool:
 
 # Gemini's prebuilt voices with their character, for the persona to choose from
 GEMINI_VOICES = {
-    "Zephyr": "bright", "Puck": "upbeat", "Charon": "informative", "Kore": "firm", "Fenrir": "excitable",
-    "Leda": "youthful", "Orus": "firm", "Aoede": "breezy", "Callirrhoe": "easy-going", "Autonoe": "bright",
-    "Enceladus": "breathy", "Iapetus": "clear", "Umbriel": "easy-going", "Algieba": "smooth", "Despina": "smooth",
-    "Erinome": "clear", "Algenib": "gravelly", "Rasalgethi": "informative", "Laomedeia": "upbeat",
-    "Achernar": "soft", "Alnilam": "firm", "Schedar": "even", "Gacrux": "mature", "Pulcherrima": "forward",
-    "Achird": "friendly", "Zubenelgenubi": "casual", "Vindemiatrix": "gentle", "Sadachbia": "lively",
-    "Sadaltager": "knowledgeable", "Sulafat": "warm",
+    "Zephyr": "female, bright", "Puck": "male, upbeat", "Charon": "male, informative", "Kore": "female, firm",
+    "Fenrir": "male, excitable", "Leda": "female, youthful", "Orus": "male, firm", "Aoede": "female, breezy",
+    "Callirrhoe": "female, easy-going", "Autonoe": "female, bright", "Enceladus": "male, breathy",
+    "Iapetus": "male, clear", "Umbriel": "male, easy-going", "Algieba": "male, smooth", "Despina": "female, smooth",
+    "Erinome": "female, clear", "Algenib": "male, gravelly", "Rasalgethi": "male, informative",
+    "Laomedeia": "female, upbeat", "Achernar": "female, soft", "Alnilam": "male, firm", "Schedar": "male, even",
+    "Gacrux": "female, mature", "Pulcherrima": "female, forward", "Achird": "male, friendly",
+    "Zubenelgenubi": "male, casual", "Vindemiatrix": "female, gentle", "Sadachbia": "female, lively",
+    "Sadaltager": "male, knowledgeable", "Sulafat": "female, warm",
 }
+
+
+_CUE_RE = re.compile(r"\[[^\[\]\n]{1,30}\]")  # inline cues: [laughs] [shouting] [whispers] [pause]
+
+
+def split_mood(arg: str):
+    """[[voice angry | text]] -> ("angry", "text"); no mood -> ("", text). A mood is a few words before '|'."""
+    arg = (arg or "").strip()
+    head, sep, rest = arg.partition("|")
+    if sep and rest.strip() and 0 < len(head.strip()) <= 40 and len(head.split()) <= 5:
+        return head.strip(), rest.strip()
+    return "", arg
+
+
+def plain(text: str) -> str:
+    """The words without the inline cues, for history and for engines that would read the cues aloud."""
+    return re.sub(r"\s{2,}", " ", _CUE_RE.sub(" ", text or "")).strip()
+
+
+# rough edge-tts mapping of a mood: (rate %, pitch Hz) added to the voice's own
+_MOOD_SHIFT = (
+    (r"angr|furious|shout|yell|excit|hyped|energ|rage|loud|panic|scream|зл|крич|ор", (12, 6)),
+    (r"happy|cheer|joy|laugh|playful|smirk|весел|радіс|рад", (6, 3)),
+    (r"sad|tired|lazy|bored|sleepy|gloom|сум|втом|лін|нудь", (-12, -4)),
+    (r"whisper|quiet|soft|secret|шеп|тих", (-6, -2)),
+)
+
+
+def _shift(value: str, delta: int, unit: str) -> str:
+    match = re.match(r"^([+-]?\d+)", str(value or "0"))
+    number = max(-50, min(50, (int(match.group(1)) if match else 0) + delta))
+    return f"{number:+d}{unit}"
 
 
 def _gemini_persona():
@@ -129,13 +176,30 @@ def _gemini_persona():
     return choice
 
 
-def _speak_gemini(text, out_path, voice=""):
-    """Gemini speech: natural, follows a way of speaking ("lazily, with a smirk"); WAV -> mp3."""
+_LANGUAGE_NAMES = {"uk": "Ukrainian", "ru": "Russian", "en": "English", "de": "German", "pl": "Polish",
+                   "fr": "French", "es": "Spanish", "it": "Italian", "pt": "Portuguese", "tr": "Turkish",
+                   "ar": "Arabic", "hi": "Hindi", "ja": "Japanese", "zh": "Chinese", "ko": "Korean"}
+
+
+def _gemini_prompt(text: str, style: str, mood: str) -> str:
+    """
+    Director's notes, then the transcript. A plain "manner: text" prompt makes the model read the manner
+    aloud before the line; with these headings it speaks only the transcript.
+    """
+    manner = ", ".join(x.strip().rstrip(".") for x in (mood, style) if x and x.strip())
+    notes = [f"Language: {_LANGUAGE_NAMES.get(text_language(plain(text)), 'the language of the transcript')}"]
+    if manner:
+        notes.append(f"Style: {manner}")
+    notes.append("Bracketed cues like [laughs] or [shouting] are acted out, never read aloud.")
+    return "### DIRECTOR'S NOTES\n" + "\n".join(notes) + "\n\n### TRANSCRIPT\n" + text
+
+
+def _speak_gemini(text, out_path, voice="", mood=""):
+    """Gemini speech: natural, follows a way of speaking ("lazily, with a smirk") and the mood of the line."""
     import base64
     import requests
     persona = _gemini_persona()
-    style = persona.get("style") or ""
-    prompt = f"{style}:\n{text}" if style else text
+    prompt = _gemini_prompt(text, persona.get("style") or "", mood)
     body = {"contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {
                 "prebuiltVoiceConfig": {"voiceName": voice if voice in GEMINI_VOICES else persona["voice"]}}}}}
@@ -166,6 +230,54 @@ def _speak_gemini(text, out_path, voice=""):
             return
         last = f"{model}: ffmpeg failed"
     raise RuntimeError(last or "no Gemini TTS model")
+
+
+QWEN_SPEAKERS = {"Aiden": "male", "Dylan": "male", "Eric": "male", "Ryan": "male", "Uncle_fu": "male, older",
+                 "Ono_anna": "female", "Serena": "female", "Sohee": "female", "Vivian": "female"}
+_QWEN_LANGUAGES = {"zh": "Chinese", "en": "English", "ja": "Japanese", "ko": "Korean", "fr": "French",
+                   "de": "German", "es": "Spanish", "pt": "Portuguese", "ru": "Russian"}
+
+
+def _qwen_available() -> bool:
+    return bool(_cfg("TTS_QWEN_SPACE", "https://qwen-qwen3-tts.hf.space"))
+
+
+def _speak_qwen(text, out_path, voice="", mood=""):
+    """
+    Qwen3-TTS through its public Hugging Face Space (no key; HF_TOKEN raises the free GPU quota).
+    A fixed speaker plus an instruction for the mood. No Ukrainian among its languages.
+    """
+    import json
+    import requests
+    base = str(_cfg("TTS_QWEN_SPACE", "https://qwen-qwen3-tts.hf.space")).rstrip("/") + "/gradio_api"
+    headers = {"Authorization": f"Bearer {_cfg('HF_TOKEN')}"} if _cfg("HF_TOKEN") else {}
+    speaker = voice if voice in QWEN_SPEAKERS else _cfg("TTS_QWEN_SPEAKER", "Ryan")
+    words = plain(text)
+    instruct = ", ".join(x for x in (mood, _gemini_persona().get("style") if gemini_key() else "") if x)
+    data = [words, _QWEN_LANGUAGES.get(text_language(words), "Auto"), speaker, instruct, "1.7B"]
+    event = requests.post(f"{base}/call/generate_custom_voice", json={"data": data}, headers=headers, timeout=30).json()
+    url = ""
+    with requests.get(f"{base}/call/generate_custom_voice/{event['event_id']}", headers=headers,
+                      stream=True, timeout=180) as stream:
+        kind = ""
+        for line in stream.iter_lines(decode_unicode=True):
+            if line.startswith("event:"):
+                kind = line[6:].strip()
+            elif line.startswith("data:") and kind in ("complete", "error"):
+                payload = json.loads(line[5:].strip() or "null")
+                if kind == "error" or not payload:
+                    raise RuntimeError(f"qwen space: {payload}")
+                url = (payload[0] or {}).get("url", "")
+                break
+    if not url:
+        raise RuntimeError("qwen space returned no audio")
+    wav = out_path + ".wav"
+    with open(wav, "wb") as f:
+        f.write(requests.get(url, headers=headers, timeout=60).content)
+    ok = _run_ffmpeg(["-i", wav, "-b:a", "64k", out_path])
+    os.remove(wav)
+    if not ok:
+        raise RuntimeError("ffmpeg failed")
 
 
 def text_language(text: str) -> str:
@@ -260,9 +372,14 @@ def _edge_voice(text: str, voice: str = "") -> str:
     return _edge_settings(text, voice)[0]
 
 
-def _speak_edge(text, out_path, voice=""):
+def _speak_edge(text, out_path, voice="", mood=""):
     import edge_tts
+    text = plain(text)
     name, rate, pitch = _edge_settings(text, voice)
+    for pattern, (dr, dp) in _MOOD_SHIFT:
+        if mood and re.search(pattern, mood, re.IGNORECASE):
+            rate, pitch = _shift(rate, dr, "%"), _shift(pitch, dp, "Hz")
+            break
 
     async def _run():
         communicate = edge_tts.Communicate(text, name, rate=rate, pitch=pitch)
@@ -270,27 +387,39 @@ def _speak_edge(text, out_path, voice=""):
     asyncio.run(_run())
 
 
-def _speak_api(text, out_path, voice=""):
+def _speak_api(text, out_path, voice="", mood=""):
     from openai import OpenAI
     client = OpenAI(base_url=_cfg("TTS_BASE_URL"), api_key=_cfg("TTS_API_KEY", "none"), timeout=120.0, max_retries=1)
+    extra = {}
+    if mood and "gpt-4o" in str(_cfg("TTS_MODEL")):  # only these models take a manner
+        extra["instructions"] = f"Speak {mood}."
     response = client.audio.speech.create(model=_cfg("TTS_MODEL"), voice=voice or _cfg("TTS_VOICE", "alloy"),
-                                          input=text, response_format="mp3")
+                                          input=plain(text), response_format="mp3", **extra)
     response.write_to_file(out_path)
 
 
-def synthesize(text: str, folder: str, voice: str = "", name: str = "speech") -> str:
-    """Text -> mp3 in `folder`; returns the path or '' (logged)."""
+def _backends():
+    """Speech engines in the order to try: TTS_PROVIDER first, the others as fallbacks."""
+    engines = {"gemini": (_speak_gemini, _gemini_available()), "edge": (_speak_edge, _edge_available()),
+               "openai": (_speak_api, _api_available()), "qwen": (_speak_qwen, _qwen_available())}
+    first = _provider()
+    order = [first] if first in engines else []
+    order += [n for n in ("gemini", "edge", "openai") if n not in order]
+    return [engines[n] for n in order]
+
+
+def synthesize(text: str, folder: str, voice: str = "", name: str = "speech", mood: str = "") -> str:
+    """Text -> mp3 in `folder`; returns the path or '' (logged). `mood`: how to say this line ("angry")."""
     text = (text or "").strip()[:4000]
-    if not text:
+    if not plain(text):
         return ""
     out = os.path.join(folder, name + ".mp3")
     errors = []
-    backends = ((_speak_gemini, _gemini_available()), (_speak_edge, _edge_available()), (_speak_api, _api_available()))
-    for backend, available in backends:
+    for backend, available in _backends():
         if not available:
             continue
         try:
-            backend(text, out, voice)
+            backend(text, out, voice, mood)
             if os.path.isfile(out) and os.path.getsize(out) > 0:
                 return out
         except Exception as e:
@@ -364,7 +493,8 @@ def _duration(path: str) -> int:
     return 0
 
 
-def send_spoken(app, chat_id, text, kind="voice", reply_to=None, thread_id=None, voice="", audio_path="") -> bool:
+def send_spoken(app, chat_id, text, kind="voice", reply_to=None, thread_id=None, voice="", audio_path="",
+                mood="") -> bool:
     """Say `text` (or send `audio_path`) as a voice message or a circle. True when sent."""
     from pyrogram import enums
     from pyrogram.types import ReplyParameters
@@ -378,7 +508,7 @@ def send_spoken(app, chat_id, text, kind="voice", reply_to=None, thread_id=None,
             app.send_chat_action(chat_id, action, **({"message_thread_id": thread_id} if thread_id else {}))
         except Exception:
             pass
-        source = audio_path or synthesize(text, folder, voice)
+        source = audio_path or synthesize(text, folder, voice, mood=mood)
         if not source:
             return False
         kwargs = {}
