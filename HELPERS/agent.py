@@ -6,7 +6,9 @@ Tools (nothing else is possible):
   try_download  yt-dlp / gallery-dl with one of the listed variants, into the job folder
   fetch_page    read a public web page: text and the media links in it
   web_search    search the web (Bing)
-  run_python    Python in the WebAssembly sandbox (HELPERS/agent_sandbox.py): only agent/workspace
+  run_python    Python in the WebAssembly sandbox (HELPERS/agent_sandbox.py): only agent/workspace;
+                with Docker (HELPERS/sandbox_docker.py) python3 in a throwaway container that sees only the job folder
+  run_shell     only with Docker: any shell command in that container (no network unless AGENT_DOCKER_NETWORK=on)
   install_package  a pure-Python wheel from PyPI (checked by its SHA-256) for run_python
   ffmpeg        ffmpeg on files of the job folder only (no URLs, no filters that open other files)
   speak         text to speech into the job folder (HELPERS/voice_out.py)
@@ -22,7 +24,8 @@ own code and settings are out of reach), limited steps, one job per chat, a per-
 Recipes live in MongoDB (state_store) or agent/recipes.json; /recipes shows them to the owner and
 every new one is posted to the log channel, so the good ones can be moved into the code.
 
-Settings: AGENT_ENABLED (on with the AI), AGENT_MAX_STEPS (6), AGENT_PER_HOUR (10), AGENT_MAX_FILE_MB (200).
+Settings: AGENT_ENABLED (on with the AI), AGENT_MAX_STEPS (6), AGENT_PER_HOUR (10), AGENT_MAX_FILE_MB (200),
+AGENT_SANDBOX (auto: Docker when it is there, else WASI; docker; wasi), AGENT_DOCKER_IMAGE, AGENT_DOCKER_NETWORK.
 """
 import ipaddress
 import json
@@ -40,6 +43,7 @@ from urllib.parse import urljoin, urlparse
 from CONFIG.config import Config
 from HELPERS.logger import logger
 from HELPERS import agent_sandbox
+from HELPERS import sandbox_docker
 from HELPERS import ai_prompts as P
 
 WORKSPACE = agent_sandbox.WORKSPACE
@@ -109,7 +113,8 @@ def _inside(job_dir: str, path: str):
 
 def _files(job_dir):
     out = []
-    for base, _, names in os.walk(job_dir):
+    for base, dirs, names in os.walk(job_dir):
+        dirs[:] = [d for d in dirs if d != ".pkgs"]   # installed packages are not results
         for name in names:
             full = os.path.join(base, name)
             if not os.path.islink(full) and not name.endswith((".part", ".ytdl")):
@@ -327,7 +332,35 @@ def tool_web_search(job, query="", **_):
     return "\n".join(out) or "no results"
 
 
+def use_docker() -> bool:
+    """AGENT_SANDBOX: auto/docker = the Docker sandbox when the daemon answers, wasi = never."""
+    mode = str(_cfg("AGENT_SANDBOX", "auto")).lower()
+    if mode == "wasi":
+        return False
+    ok = sandbox_docker.available()
+    if not ok and mode == "docker":
+        logger.warning("[AGENT] AGENT_SANDBOX=docker but Docker is not available; using the WASI sandbox")
+    return ok
+
+
+def sandbox_tools_prompt() -> str:
+    if use_docker():
+        net = P.AGENT_DOCKER_NET_ON if sandbox_docker.network_on() else P.AGENT_DOCKER_NET_OFF
+        return P.AGENT_TOOLS_DOCKER % net
+    return P.AGENT_TOOLS_WASI
+
+
+def tool_run_shell(job, command="", **_):
+    if not use_docker():
+        return "unknown tool run_shell"
+    if not isinstance(command, str) or not command.strip():
+        return "command must be a non-empty string"
+    return sandbox_docker.run(job["dir"], command[:20000])
+
+
 def tool_run_python(job, code="", **_):
+    if use_docker():
+        return sandbox_docker.run_python(job["dir"], code)
     rel = os.path.relpath(job["dir"], WORKSPACE).replace("\\", "/")
     prelude = f"import os, sys\nsys.path.insert(0, '/work/.pkgs')\nos.chdir('/work/{rel}')\n"
     return agent_sandbox.run_python(prelude + code)
@@ -402,12 +435,14 @@ def tool_install_package(job, name="", **_):
             data = r.read()
         if hashlib.sha256(data).hexdigest() != wheel.get("digests", {}).get("sha256"):
             return "refused: checksum mismatch"
-        os.makedirs(PACKAGES, exist_ok=True)
+        # the Docker sandbox sees only the job folder: packages go to its .pkgs (on PYTHONPATH there)
+        target = os.path.join(job["dir"], ".pkgs") if use_docker() else PACKAGES
+        os.makedirs(target, exist_ok=True)
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             for member in z.namelist():
                 if member.startswith(("/", "\\")) or ".." in member.split("/"):
                     return "refused: unsafe archive"
-            z.extractall(PACKAGES)
+            z.extractall(target)
         requires = [x.split(";")[0].strip() for x in (info.get("info", {}).get("requires_dist") or [])
                     if "extra ==" not in x]
         logger.info(f"[AGENT] installed {name} {info.get('info', {}).get('version')}")
@@ -474,7 +509,7 @@ def tool_send_circle(job, path="", **_):
 
 
 TOOLS = {"try_download": tool_try_download, "fetch_page": tool_fetch_page, "web_search": tool_web_search,
-         "run_python": tool_run_python, "list_files": tool_list_files, "send_file": tool_send_file,
+         "run_python": tool_run_python, "run_shell": tool_run_shell, "list_files": tool_list_files, "send_file": tool_send_file,
          "save_recipe": tool_save_recipe, "install_package": tool_install_package, "ffmpeg": tool_ffmpeg,
          "speak": tool_speak, "send_voice": tool_send_voice, "send_circle": tool_send_circle}
 
@@ -565,8 +600,9 @@ def _run(job, fallback_text):
         known = "\n".join(format_recipe(r) for r in recipes_for(job["site"])[:3]) if job["site"] else ""
         messages = [{"role": "user", "content": job["task"] + (P.AGENT_KNOWN.format(known=known) if known else "")}]
         final = ""
+        system = P.AGENT_SYSTEM % (", ".join(VARIANTS), sandbox_tools_prompt(), max_steps, P.language_name())
         for step in range(max_steps):
-            raw = ai_client.complete(P.AGENT_SYSTEM % (", ".join(VARIANTS), max_steps, P.language_name()), messages)
+            raw = ai_client.complete(system, messages)
             call = _parse_call(raw)
             if not call:
                 final = (raw or "").strip()[:600]
@@ -671,6 +707,6 @@ def recipes_command(app, message):
         recipes = sorted(load_recipes(), key=lambda r: -r.get("successes", 0))
         text = _msg(chat_id, "AGENT_RECIPES_MSG", recipes="\n\n".join(format_recipe(r, chat_id) for r in recipes[:30])) \
             if recipes else _msg(chat_id, "AGENT_RECIPES_EMPTY_MSG")
-        if not agent_sandbox.available():
+        if not agent_sandbox.available() and not use_docker():
             text += _msg(chat_id, "AGENT_SANDBOX_OFF_MSG")
     app.send_message(message.chat.id, text[:4000])
