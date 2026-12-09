@@ -1,8 +1,13 @@
 # Runs the bot on this Windows PC without Docker (primary; Render stays standby).
 # Settings come from .env.local (git-ignored). Restarts the bot if it exits.
 #   powershell -ExecutionPolicy Bypass -File start-home.ps1
+#   install-autostart.ps1 starts it hidden at every Windows logon.
 $ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
+
+# One copy only: autostart at logon and a manual start must not run two bots
+$mutex = New-Object Threading.Mutex($false, "tg-ytdlp-bot-home")
+if (-not $mutex.WaitOne(0)) { exit 0 }
 
 foreach ($line in Get-Content ".env.local" -Encoding UTF8) {  # UTF8: Cyrillic names would arrive garbled
     if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$') {
