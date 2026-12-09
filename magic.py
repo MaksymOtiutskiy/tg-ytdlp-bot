@@ -77,6 +77,8 @@ import chardet
 ###########################################################
 # CONFIG
 from CONFIG.config import Config
+from HELPERS import forward_patch
+forward_patch.install()  # cached videos arrive as copies, without "Forwarded from"
 from CONFIG.messages import Messages, safe_get_messages
 # from test_config import Config
 
