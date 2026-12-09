@@ -684,6 +684,7 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if (empty_meme or promised) and not has_media and _memes_on(chat_id):
         actions += _media_for(chat_id, text or asked_text)
     _run_actions(app, message, actions)
+    return bool(text or spoken or actions)
 
 
 def _retarget(message, chat_id):
@@ -1437,7 +1438,11 @@ def observe_group_message(app, message, text=None, source="text"):
                     site.split(".")[0][:4].lower() in text.lower() for site in skipped):
                 status += P.SITES_SKIPPED.format(sites=", ".join(skipped))
             task = P.ADDRESSED.format(author=author, status=status)
-            _executor.submit(_respond, app, message, task, True, False, True, True)
+            watch = _link_to_watch(chat_id, message, link)
+            if watch:
+                _executor.submit(_watch_and_respond, app, message, task, watch)
+            else:
+                _executor.submit(_respond, app, message, task, True, False, True, True)
         return
     if pause is not None:
         return  # on a break: quiet unless addressed directly
@@ -1880,19 +1885,56 @@ def _link_metadata(url: str, folder: str = None) -> dict:
         return {}
 
 
-def _link_comment_job(app, message, url):
+_link_misses = {}  # chat id -> skipped links in a row the persona said nothing about
+
+
+def _watch(url) -> dict:
     import shutil
     import tempfile
     folder = tempfile.mkdtemp(prefix="link-") if _cfg("AI_LINK_WATCH", True) else None
     try:
-        meta = _link_metadata(url, folder)
+        return _link_metadata(url, folder)
     finally:
         if folder:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _link_to_watch(chat_id, message, link):
+    """A video link worth looking at before answering someone who talks to the persona: one in their
+    message that this bot does not download itself, or one in the message they reply to."""
+    if not _cfg("AI_LINK_WATCH", True):
+        return None
+    from HELPERS import chat_settings
+    from HELPERS.group_helpers import links_enabled
+    if link and (chat_settings.site_skipped(chat_id, link.group(0)) or not links_enabled(chat_id)):
+        return link.group(0)
+    replied = getattr(message, "reply_to_message", None)
+    if replied is not None and not getattr(getattr(replied, "from_user", None), "is_self", False):
+        found = _URL_RE.search(getattr(replied, "text", None) or getattr(replied, "caption", None) or "")
+        if found:
+            return found.group(0)
+    return None
+
+
+def _watch_and_respond(app, message, task, url):
+    with typing(app, message.chat.id, getattr(message, "message_thread_id", None)):
+        meta = _watch(url)
+    if meta:
+        task += P.LINK_WATCHED.format(meta=json.dumps(meta, ensure_ascii=False)[:2500])
+    _respond(app, message, task, True, False, True, True)
+
+
+def _link_comment_job(app, message, url):
+    chat_id = message.chat.id
+    meta = _watch(url)
     site = re.sub(r"^www\.", "", (re.findall(r"https?://([^/\s]+)", url) or [""])[0])
     task = P.LINK_COMMENT.format(author=_author(message), site=site,
                                  meta=json.dumps(meta, ensure_ascii=False)[:2500] if meta else P.LINK_NO_META)
-    _respond(app, message, task, True)
+    if _respond(app, message, task, True):
+        _link_misses.pop(chat_id, None)
+    else:
+        _link_misses[chat_id] = _link_misses.get(chat_id, 0) + 1
+        logger.info(f"[AI] {chat_id} had nothing to say about the link, more likely next time")
 
 
 def comment_link(app, message, url):
@@ -1904,9 +1946,11 @@ def comment_link(app, message, url):
     text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
     if _is_addressed(app, message, text):
         return  # the persona answers it anyway (observe_group_message)
-    probability = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
-    roll = random.random()
-    if roll < probability and _can_reply(chat_id, spontaneous=True):
+    base = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
+    # every link left without a word raises the chance for the next one (0.3, 0.6, 0.9, then surely)
+    probability = min(1.0, base * (1 + _link_misses.get(chat_id, 0))) if base > 0 else 0
+    if random.random() < probability and _can_reply(chat_id, spontaneous=True):
         _executor.submit(_link_comment_job, app, message, url)
     else:
+        _link_misses[chat_id] = _link_misses.get(chat_id, 0) + 1
         logger.info(f"[AI] {chat_id} skipped link not commented (chance {probability:.0%})")

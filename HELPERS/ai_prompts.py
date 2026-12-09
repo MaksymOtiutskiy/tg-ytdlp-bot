@@ -121,6 +121,7 @@ LINK_COMMENT = ("{author} posted a link from {site}. You do not download from th
                 "If the video or the chat around it gives you something to say, drop one short line in the chat's "
                 "style or just a [[react emoji]]; otherwise answer -")
 LINK_NO_META = "nothing (the site does not tell), judge from the chat and the link itself"
+LINK_WATCHED = " You looked at the linked video; what is known about it: {meta}"
 
 HISTORY = "Latest messages in the chat:\n{transcript}\n\n{task}"
 ADDRESSED = ("{author} is talking to you (latest message above). Answer in the chat's style; do not answer - "
