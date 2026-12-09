@@ -313,6 +313,11 @@ class Config(object):
     AI_VIDEO_FRAME_PX = 256           # width of one frame in the sheet
     AI_VIDEO_MAX_MB = 100             # a video someone sent is looked at in full up to this size (else its thumbnail)
     AI_STALE_SECONDS = 180            # messages older than this (missed while the bot was down) are not answered
+    AI_LINK_WATCH = "on"              # watch videos behind links another bot downloads (small copy, cached per video)
+    AI_HYPE_VIEWS = 1000000           # a skipped link with this many views, likes or comments is looked at anyway
+    AI_HYPE_LIKES = 100000
+    AI_HYPE_COMMENTS = 2000
+    AI_HYPE_REPLIES = 2               # ...and so is one that this many messages answer (0 = off)
     AI_LORE = "on"                    # keyword-triggered notes ("world info"), rebuilt during long silences
     AI_LORE_MAX = 30                  # lore entries per chat
     AI_SLEEP_MINUTES = 90             # silence after which the memory is reworked in the background (0 = never)

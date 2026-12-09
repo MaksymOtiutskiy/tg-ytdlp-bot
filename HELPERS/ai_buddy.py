@@ -1404,6 +1404,7 @@ def observe_group_message(app, message, text=None, source="text"):
               user_id=getattr(getattr(message, "from_user", None), "id", None), raw=text)
     if not _chat_on(chat_id) or text.startswith("/") or _stale(message):
         return
+    _hype_reply(app, message)
 
     author = _author(message)
     link = _URL_RE.search(text)
@@ -1869,9 +1870,21 @@ def _link_metadata(url: str, folder: str = None) -> dict:
                          "match_filter": yt_dlp.utils.match_filter_func("duration <? 1800")})
             if ai_vision._ffmpeg():
                 opts["ffmpeg_location"] = ai_vision._ffmpeg()
+        key = _link_key(url)
+        known = _link_cached(key)
+        if known and (known.get("_watched") or not folder):
+            logger.info(f"[AI] {url[:80]} seen before, cached")
+            return {k: v for k, v in known.items() if not k.startswith("_")}
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=bool(folder))
-        meta = _compact_metadata(info or {})
+            info = ydl.extract_info(url, download=False)
+            meta = _compact_metadata(info or {})
+            ident = f"link:{(info or {}).get('extractor_key', '')}:{(info or {}).get('id', '')}" if (info or {}).get("id") else ""
+            same = _link_cached(ident) if ident else None
+            if same and (same.get("_watched") or not folder):  # the same video under another link
+                _link_store(key, same)
+                return {k: v for k, v in same.items() if not k.startswith("_")}
+            if folder:
+                info = ydl.process_ie_result(info, download=True)
         path = _downloaded_path(info or {}) if folder else None
         if path:
             from HELPERS import ai_vision
@@ -1879,10 +1892,42 @@ def _link_metadata(url: str, folder: str = None) -> dict:
             if samples:
                 meta.update(ai_vision.analyze_samples(samples, meta.get("title") or ""))
             logger.info(f"[AI] watched {url[:80]}: {', '.join(k for k in ('frames', 'speech') if meta.get(k)) or 'nothing usable'}")
+        stored = dict(meta, _watched=bool(path))
+        for k in filter(None, (key, ident)):
+            _link_store(k, stored)
         return meta
     except Exception as e:
         logger.info(f"[AI] no metadata for {url[:80]}: {str(e).splitlines()[0][:150]}")
         return {}
+
+
+def _link_key(url: str) -> str:
+    """The same video shared twice gets one key: the share tokens after "?" are dropped (kept for YouTube's ?v=)."""
+    url = url.strip().rstrip("/")
+    base, _, query = url.partition("?")
+    if "youtu" in base and query:
+        v = re.search(r"(?:^|&)v=([\w-]+)", query)
+        base += f"?v={v.group(1)}" if v else ""
+    host, _, path = re.sub(r"^https?://(www\.|m\.)?", "", base, flags=re.I).partition("/")
+    return f"link:{host.lower()}/{path}"  # ids in the path are case-sensitive
+
+
+def _link_cached(key):
+    from HELPERS import ai_vision
+    try:
+        raw = ai_vision.cached(key)
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+
+
+def _link_store(key, meta):
+    from HELPERS import ai_vision
+    ai_vision._store(key, "link", json.dumps(meta, ensure_ascii=False)[:6000])
+
+
+def _link_watch_on():
+    return str(_cfg("AI_LINK_WATCH", "on")).lower() not in ("off", "0", "false", "no")
 
 
 _link_misses = {}  # chat id -> skipped links in a row the persona said nothing about
@@ -1891,7 +1936,7 @@ _link_misses = {}  # chat id -> skipped links in a row the persona said nothing 
 def _watch(url) -> dict:
     import shutil
     import tempfile
-    folder = tempfile.mkdtemp(prefix="link-") if _cfg("AI_LINK_WATCH", True) else None
+    folder = tempfile.mkdtemp(prefix="link-") if _link_watch_on() else None
     try:
         return _link_metadata(url, folder)
     finally:
@@ -1902,7 +1947,7 @@ def _watch(url) -> dict:
 def _link_to_watch(chat_id, message, link):
     """A video link worth looking at before answering someone who talks to the persona: one in their
     message that this bot does not download itself, or one in the message they reply to."""
-    if not _cfg("AI_LINK_WATCH", True):
+    if not _link_watch_on():
         return None
     from HELPERS import chat_settings
     from HELPERS.group_helpers import links_enabled
@@ -1912,6 +1957,7 @@ def _link_to_watch(chat_id, message, link):
     if replied is not None and not getattr(getattr(replied, "from_user", None), "is_self", False):
         found = _URL_RE.search(getattr(replied, "text", None) or getattr(replied, "caption", None) or "")
         if found:
+            _take_quiet(chat_id, replied.id)  # answered now, no second look when more replies come
             return found.group(0)
     return None
 
@@ -1954,3 +2000,57 @@ def comment_link(app, message, url):
     else:
         _link_misses[chat_id] = _link_misses.get(chat_id, 0) + 1
         logger.info(f"[AI] {chat_id} skipped link not commented (chance {probability:.0%})")
+        # not this time, unless the video is a hit or the chat starts answering it (see _hype_*)
+        with _lock:
+            _quiet_links[(chat_id, message.id)] = {"url": url, "at": time.time(), "by": set()}
+            while len(_quiet_links) > 100:
+                _quiet_links.pop(next(iter(_quiet_links)))
+        _executor.submit(_hype_check, app, message, url)
+
+
+_quiet_links = {}  # (chat id, message id) -> a skipped link the persona kept quiet about
+
+
+def _is_hit(meta) -> bool:
+    """Lots of views, likes or comments: worth a look even if the dice said no."""
+    limits = (("view_count", "AI_HYPE_VIEWS", 1_000_000), ("like_count", "AI_HYPE_LIKES", 100_000),
+              ("comment_count", "AI_HYPE_COMMENTS", 2_000))
+    for field, name, default in limits:
+        limit = int(_cfg(name, default) or 0)
+        if limit > 0 and int(meta.get(field) or 0) >= limit:
+            return True
+    return False
+
+
+def _take_quiet(chat_id, message_id):
+    with _lock:
+        return _quiet_links.pop((chat_id, message_id), None)
+
+
+def _hype_check(app, message, url):
+    meta = _link_metadata(url)  # names and numbers only, no download; cached for the comment
+    if meta and _is_hit(meta) and _can_reply(message.chat.id, spontaneous=True):
+        if _take_quiet(message.chat.id, message.id):
+            logger.info(f"[AI] {message.chat.id} {url[:80]} is a hit "
+                        f"({meta.get('view_count')} views, {meta.get('like_count')} likes), looking anyway")
+            _link_comment_job(app, message, url)
+
+
+def _hype_reply(app, message):
+    """People answer a link the persona kept quiet about: the chat cares, so look at it after all."""
+    replied = getattr(message, "reply_to_message", None)
+    if replied is None:
+        return
+    chat_id = message.chat.id
+    need = int(_cfg("AI_HYPE_REPLIES", 2) or 0)
+    who = getattr(getattr(message, "from_user", None), "id", None)
+    with _lock:
+        item = _quiet_links.get((chat_id, replied.id))
+        if not item or need <= 0 or time.time() - item["at"] > 3600:
+            return
+        item["by"].add((who, message.id))
+        if len(item["by"]) < need:
+            return
+    if _take_quiet(chat_id, replied.id) and _can_reply(chat_id, spontaneous=False):
+        logger.info(f"[AI] {chat_id} the chat is answering {item['url'][:80]}, looking at it")
+        _executor.submit(_link_comment_job, app, replied, item["url"])

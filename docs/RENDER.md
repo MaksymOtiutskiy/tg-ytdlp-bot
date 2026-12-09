@@ -87,6 +87,9 @@ When another bot downloads links in the group, `/links off` (admins) makes this 
 A chat member with a character, there for fun. It is off until you set a provider, a key and a model;
 there is no default provider. In allowed groups it:
 
+- links from sites another bot downloads: it watches a small copy of the video and sometimes comments;
+  every link left without a word raises the chance for the next one, a hit (many views or likes) or a link
+  the chat starts answering is looked at anyway, and a link someone asks it about is always watched first;
 - sometimes (`AI_COMMENT_PROBABILITY`) drops a line about a video it just sent, using the title, uploader,
   description, tags and top comments; after several downloads at once (`/catchup`, or "download the last 5"
   in chat) it gives at most one summary instead of commenting on each video;
@@ -172,6 +175,9 @@ there is no default provider. In allowed groups it:
 | `AI_VISION_BASE_URL` | empty: any other OpenAI-compatible endpoint; overrides the preset's address (use with `AI_VISION_MODEL`) |
 | `AI_VIDEO_AUDIO_SECONDS` | `600`: seconds of a video's sound turned into text (`0` = none); the model sees the start and the end of a long speech |
 | `AI_VIDEO_FRAMES` / `AI_VIDEO_FRAME_PX` | `16` / `256`: a video is shown to the model as one contact sheet: frames about every second (denser for short clips), near-duplicates dropped, each labelled with its time |
+| `AI_LINK_WATCH` | `on`: a link from a site another bot downloads is watched too (small copy, frames and speech, cached per video) |
+| `AI_HYPE_VIEWS` / `AI_HYPE_LIKES` / `AI_HYPE_COMMENTS` | `1000000` / `100000` / `2000`: such a link is looked at even when the dice said no |
+| `AI_HYPE_REPLIES` | `2`: same when this many messages answer the link (0 = off) |
 | `AI_VIDEO_MAX_MB` | `100`: a video someone sent is looked at in full up to this size, otherwise by its thumbnail |
 | `AI_STALE_SECONDS` | `180`: messages missed while the bot was down are remembered but not answered |
 | `AI_LORE` / `AI_LORE_MAX` | `on` / `30`: "world info": short entries about the chat (people's stories, running jokes, the chat's own words), each with keywords; an entry goes into the prompt only when one of its keywords is in the latest messages, so the bot can know a lot and pay tokens only for what comes up |
