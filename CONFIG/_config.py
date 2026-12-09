@@ -300,22 +300,31 @@ class Config(object):
     AI_FALLBACK_MODEL = ""            # model tried when the main one is rate limited, e.g. openai/gpt-oss-120b
     AI_REASONING = None               # reasoning effort; None = "none" for qwen on Groq (thinking eats the budget)
     AI_VISION = "on"                  # look at photos, stickers and GIFs (each file once, cached); "off" = only labels
-    AI_VISION_MODEL = ""              # model that sees pictures; empty = AI_MODEL (qwen3.x on Groq can)
+    AI_VISION_MODEL = ""              # model that sees pictures; empty = the provider's default, or AI_MODEL without a separate service
     AI_LEARN_EVERY = 25               # learn the chat's phrasing and impressions of people every N human messages (0 = off)
     AI_LEARN_PROFILES = "on"          # keep per-chat impressions of how each person talks; "off" = phrasing only
     AI_LEARN_MAX_STYLES = 60          # phrasing habits kept per chat (the rarest are dropped)
     AI_STICKER_COOLDOWN = 4           # a sticker sent within the last N stickers is less likely to be picked again
-    AI_VISION_BASE_URL = ""           # optional separate OpenAI-compatible vision service (e.g. Gemini free tier)
+    AI_VISION_PROVIDER = ""           # gemini / groq / openrouter / openai / mistral; empty = guessed from AI_VISION_API_KEY's prefix
+    AI_VISION_BASE_URL = ""           # any other OpenAI-compatible vision service; overrides the provider's address
     AI_VISION_API_KEY = ""            # its key (set in the environment, never in this file)
-    AI_VIDEO_AUDIO_SECONDS = 45       # seconds of a video's sound transcribed for a comment (0 = none)
+    AI_VIDEO_AUDIO_SECONDS = 600      # seconds of a video's sound transcribed (0 = none); long speech is cut for the prompt
     AI_VIDEO_FRAMES = 16              # frames of a video in one contact sheet (duplicates dropped, each with its time)
     AI_VIDEO_FRAME_PX = 256           # width of one frame in the sheet
     AI_VIDEO_MAX_MB = 100             # a video someone sent is looked at in full up to this size (else its thumbnail)
     AI_STALE_SECONDS = 180            # messages older than this (missed while the bot was down) are not answered
+    AI_LORE = "on"                    # keyword-triggered notes ("world info"), rebuilt during long silences
+    AI_LORE_MAX = 30                  # lore entries per chat
+    AI_SLEEP_MINUTES = 90             # silence after which the memory is reworked in the background (0 = never)
+    AI_PROACTIVE_HOURS = 3            # talk first after this many hours of silence (0 = never)
+    AI_PROACTIVE_WINDOW = "10-23"     # only in these hours
     GEMINI_API_KEY = ""               # Google AI Studio key: pictures and speech through Gemini (set in the environment)
-    TTS_PROVIDER = "auto"             # auto = Gemini when a key is set, else edge-tts; or gemini / edge
-    TTS_GEMINI_MODEL = "gemini-3.8-flash-lite-tts,gemini-2.5-flash-preview-tts"  # tried in order
+    TTS_PROVIDER = "auto"             # first speech engine to try: auto (Gemini with a key, else edge-tts) / gemini / edge / openai / qwen; the rest are fallbacks
+    TTS_GEMINI_MODEL = "gemini-2.5-flash-preview-tts,gemini-3.8-flash-lite-tts"  # tried in order (lite: weaker Ukrainian, small free quota)
     TTS_GEMINI_VOICE = ""             # fixed Gemini voice; empty = the persona picks one for its character
+    TTS_QWEN_SPACE = "https://qwen-qwen3-tts.hf.space"  # Qwen3-TTS public Space (no key; no Ukrainian)
+    TTS_QWEN_SPEAKER = "Ryan"         # Aiden Dylan Eric Ryan Uncle_fu (male), Ono_anna Serena Sohee Vivian (female)
+    HF_TOKEN = None                   # optional: raises the Space's free GPU quota
     AI_PRIVATE_USERS = None           # who may chat with the persona in private: None = admins (ADMIN),
                                       # "123,456" = these ids, "all" = everyone, "off" = nobody
     AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit

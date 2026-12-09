@@ -262,14 +262,14 @@ def _distinct(folder, found):
 
 
 def video_samples(path, folder, duration=0) -> dict:
-    """Cut what is needed to understand a video: frames.jpg (contact sheet) and audio.mp3 (first seconds)."""
+    """Cut what is needed to understand a video: frames.jpg (contact sheet) and audio.mp3 (up to AI_VIDEO_AUDIO_SECONDS of sound)."""
     if not _ffmpeg() or not os.path.isfile(path):
         return {}
     result = {}
     sheet = contact_sheet(path, folder, duration)
     if sheet:
         result["frames"] = sheet
-    seconds = int(getattr(Config, "AI_VIDEO_AUDIO_SECONDS", 0) or os.environ.get("AI_VIDEO_AUDIO_SECONDS") or 45)
+    seconds = int(getattr(Config, "AI_VIDEO_AUDIO_SECONDS", 0) or os.environ.get("AI_VIDEO_AUDIO_SECONDS") or 600)
     if seconds > 0:
         audio = os.path.join(folder, "audio.mp3")
         subprocess.run([_ffmpeg(), "-loglevel", "error", "-y", "-i", path, "-t", str(seconds), "-vn", "-ac", "1",
@@ -277,6 +277,15 @@ def video_samples(path, folder, duration=0) -> dict:
         if os.path.isfile(audio) and os.path.getsize(audio) > 2000:
             result["audio"] = audio
     return result
+
+
+def _shorten(speech, limit=1200):
+    """Transcribing is cheap, the chat model's tokens are not: the start and the end of a long speech."""
+    if len(speech) <= limit:
+        return speech
+    head = speech[:int(limit * 0.75)].rsplit(" ", 1)[0]
+    tail = speech[-int(limit * 0.25):].split(" ", 1)[-1]
+    return f"{head} … {tail}"
 
 
 def analyze_samples(samples: dict, caption: str = "", force=False) -> dict:
@@ -296,7 +305,7 @@ def analyze_samples(samples: dict, caption: str = "", force=False) -> dict:
             if voice_stt.stt_enabled():
                 speech = " ".join((voice_stt.transcribe(audio) or "").split())
                 if len(speech) > 3:
-                    found["speech"] = speech[:500]
+                    found["speech"] = _shorten(speech)
         except Exception as e:
             logger.info(f"[VISION] no speech: {e}")
     if found:

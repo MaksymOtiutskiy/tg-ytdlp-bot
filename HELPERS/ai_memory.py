@@ -8,6 +8,9 @@ Per chat one document in the "ai_memory" collection:
   pending    messages since the last summary
   last_at    time of the latest message
   nicknames  names the chat calls the persona besides AI_PERSONA_NAME (learned while summarising)
+  lore       keyword-triggered entries [{"keys": [...], "text": ...}]: shown only when a keyword comes up
+  slept_at   when the chat's memory was last reworked during a long silence ("sleep time")
+  backup     the previous state after "forget all", so it can be brought back
 
 Private chats are kept apart from groups: a chat's memory is only ever shown in that chat (and a
 group's memory to members of that group in their private chat with the bot).
@@ -38,7 +41,8 @@ def _collection():
 
 
 def _empty():
-    return {"history": [], "summary": "", "pending": 0, "last_at": 0.0, "nicknames": [], "title": "", "rules": []}
+    return {"history": [], "summary": "", "pending": 0, "last_at": 0.0, "nicknames": [], "title": "", "rules": [],
+            "lore": [], "slept_at": 0.0, "backup": None}
 
 
 def get(chat_id) -> dict:
@@ -107,17 +111,41 @@ def set_field(chat_id, key, value):
 
 
 def forget(chat_id):
-    """Drop everything remembered about a chat (summary, history, nicknames)."""
+    """Drop everything remembered about a chat; the old state stays as a backup for restore()."""
     chat_id = int(chat_id)
+    old = get(chat_id)
     with _lock:
-        _cache[chat_id] = _empty()
-        _dirty.discard(chat_id)
-    coll = _collection()
-    if coll is not None:
-        try:
-            coll.delete_one({"_id": chat_id})
-        except Exception as e:
-            logger.warning(f"[MEMORY] forget {chat_id} failed: {e}")
+        backup = {k: old.get(k) for k in ("history", "summary", "nicknames", "lore")}
+        backup["at"] = time.time()
+        fresh = _empty()
+        fresh["title"], fresh["rules"], fresh["backup"] = old.get("title", ""), old.get("rules") or [], backup
+        _cache[chat_id] = fresh
+        _dirty.add(chat_id)
+    flush()
+
+
+def restore(chat_id, days=30) -> bool:
+    """Undo forget() within `days`."""
+    chat_id = int(chat_id)
+    doc = get(chat_id)
+    with _lock:
+        backup = doc.get("backup")
+        if not backup or time.time() - float(backup.get("at", 0)) > days * 86400:
+            return False
+        for key in ("history", "summary", "nicknames", "lore"):
+            doc[key] = backup.get(key) or ([] if key != "summary" else "")
+        doc["backup"] = None
+        _dirty.add(chat_id)
+    flush()
+    return True
+
+
+def set_lore(chat_id, entries):
+    doc = get(chat_id)
+    with _lock:
+        doc["lore"] = list(entries)
+        _dirty.add(int(chat_id))
+    flush()
 
 
 def flush():
@@ -142,6 +170,34 @@ def on_idle(callback):
     _on_idle = callback
 
 
+_on_sleep = None  # callback(chat_id) after a long silence, once per silence
+_on_tick = None   # callback() every loop round (talking first after a silence and the like)
+
+
+def on_sleep(callback):
+    global _on_sleep
+    _on_sleep = callback
+
+
+def on_tick(callback):
+    global _on_tick
+    _on_tick = callback
+
+
+def _sleeping_chats(idle_seconds):
+    now = time.time()
+    with _lock:
+        return [c for c, d in _cache.items()
+                if float(d.get("last_at") or 0) > float(d.get("slept_at") or 0)
+                and now - float(d.get("last_at") or 0) >= idle_seconds]
+
+
+def chats():
+    """Chats whose memory is loaded."""
+    with _lock:
+        return list(_cache)
+
+
 def _idle_chats(idle_seconds, minimum):
     now = time.time()
     with _lock:
@@ -162,6 +218,15 @@ def _loop():
                     with _lock:
                         _cache[chat_id]["last_at"] = time.time()  # not again until something new comes
                     _on_idle(chat_id)
+            sleep = float(getattr(Config, "AI_SLEEP_MINUTES", 90) or 0) * 60
+            if _on_sleep is not None and sleep > 0:
+                for chat_id in _sleeping_chats(sleep):
+                    with _lock:
+                        _cache[chat_id]["slept_at"] = time.time()
+                        _dirty.add(chat_id)
+                    _on_sleep(chat_id)
+            if _on_tick is not None:
+                _on_tick()
         except Exception as e:
             logger.warning(f"[MEMORY] loop: {e}")
 

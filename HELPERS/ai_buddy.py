@@ -531,6 +531,28 @@ def _memory_text(chat_id) -> str:
     return P.MEMORY.format(summary=summary) if summary else ""
 
 
+def _lore_keys_re(keys):
+    stems = [re.escape(k[:-2] if len(k) >= 6 else k) for k in keys if k and len(k) >= 3]
+    return re.compile(r"(?<!\w)(" + "|".join(stems) + r")", re.IGNORECASE) if stems else None
+
+
+def _lore_text(chat_ids, recent=6, limit=4) -> str:
+    """World info: entries whose keyword is in the latest messages of the first chat (others: extra sources)."""
+    with _lock:
+        talk = " ".join(i.get("text", "") for i in list(_hist(chat_ids[0]))[-recent:]).lower()
+    if not talk:
+        return ""
+    found = []
+    for chat in chat_ids:
+        for entry in ai_memory.get(chat).get("lore") or []:
+            pattern = _lore_keys_re(entry.get("keys") or [])
+            if pattern and pattern.search(talk) and entry.get("text") not in found:
+                found.append(entry.get("text"))
+            if len(found) >= limit:
+                break
+    return P.LORE.format(entries="\n".join(f"- {t}" for t in found)) if found else ""
+
+
 def _habits(chat_id) -> str:
     """Openings the persona used in two or more of its recent lines ("I'm a bot, not...")."""
     starts = [" ".join(re.findall(r"\w+", t.lower())[:2]) for t in _own_recent(chat_id, 8)]
@@ -538,13 +560,14 @@ def _habits(chat_id) -> str:
     return P.HABITS.format(starts=", ".join(f"«{x}»" for x in repeated)) if repeated else ""
 
 
-def _think(chat_id, task: str, context: str = ""):
+def _think(chat_id, task: str, context: str = "", lore_from=()):
     """Ask the model; give it the bot's command list only if it asks for it with [[help]]."""
     system = _system_prompt(chat_id)  # stable: the provider caches it
     with _lock:
         uids = list(dict.fromkeys(i.get("uid") for i in list(_hist(chat_id))[-20:] if i.get("uid") and not i.get("own")))
     learned = (ai_learn.expressions_hint(chat_id) if int(chat_id) < 0 else "") + ai_learn.profiles_hint(chat_id, uids)
-    content = _where(chat_id) + _memory_text(chat_id) + learned + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task + _habits(chat_id))
+    lore = _lore_text([chat_id, *lore_from])
+    content = _where(chat_id) + _memory_text(chat_id) + learned + lore + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task + _habits(chat_id))
     messages = [{"role": "user", "content": content}]
     steps = int(_cfg("AI_TOOL_STEPS", 2) or 2)
     max_tokens = int(_cfg("AI_CHAT_MAX_TOKENS", 700) or 700)
@@ -600,14 +623,15 @@ def _typing_pause(text, quiet=False):
         time.sleep(min(8.0, len(text) / cps) * random.uniform(0.6, 1.0))
 
 
-def _respond(app, message, task, reply=True, markers_only=False, text_allowed=True, must=False, context=""):
+def _respond(app, message, task, reply=True, markers_only=False, text_allowed=True, must=False, context="",
+             lore_from=()):
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
     if not must and not ai_client.budget_ok():
         logger.info(f"[AI] {chat_id} skipped a remark: token budget")
         return
     with typing(app, chat_id, thread_id) if not markers_only else _nullcontext():
-        text, actions = _think(chat_id, task, context)
+        text, actions = _think(chat_id, task, context, lore_from)
         if not text_allowed:
             text = ""
         _typing_pause(text, quiet=markers_only)
@@ -677,16 +701,25 @@ _members = {}  # (group id, user id) -> (is member, checked at)
 
 
 def _shared_group(app, user_id):
-    """The first allowed group the user is a member of (checked with Telegram, cached for an hour)."""
+    """The first allowed group the user is a member of."""
+    groups = _shared_groups(app, user_id, first=True)
+    return groups[0] if groups else None
+
+
+def _shared_groups(app, user_id, first=False):
+    """Allowed groups the user is a member of (checked with Telegram, cached for an hour)."""
+    found = []
     if not user_id:
-        return None
+        return found
     for group in _cfg("ALLOWED_GROUP", []) or []:
         key = (group, user_id)
         with _lock:
             known = _members.get(key)
         if known and time.time() - known[1] < 3600:
             if known[0]:
-                return group
+                found.append(group)
+                if first:
+                    return found
             continue
         member = False
         try:
@@ -698,8 +731,10 @@ def _shared_group(app, user_id):
         with _lock:
             _members[key] = (member, time.time())
         if member:
-            return group
-    return None
+            found.append(group)
+            if first:
+                return found
+    return found
 
 
 def _say(app, message, kind, text, reply=True) -> bool:
@@ -707,15 +742,16 @@ def _say(app, message, kind, text, reply=True) -> bool:
     from HELPERS import voice_out
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
-    sent = voice_out.enabled() and voice_out.send_spoken(app, chat_id, text, kind=kind,
+    mood, text = voice_out.split_mood(text)  # [[voice angry | text]]
+    sent = voice_out.enabled() and voice_out.send_spoken(app, chat_id, text, kind=kind, mood=mood,
                                                          reply_to=message.id if reply else None, thread_id=thread_id)
     if sent:
         _mark_replied(chat_id)
         _open_conversation(chat_id)
-        _remember(chat_id, _persona_name() or P.YOU, P.VOICE + text, own=True)
+        _remember(chat_id, _persona_name() or P.YOU, P.VOICE + voice_out.plain(text), own=True)
         return True
     logger.info(f"[AI] {chat_id} {kind} not available, sending text")
-    _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id)
+    _send_text(app, chat_id, voice_out.plain(text), reply_to=message.id if reply else None, thread_id=thread_id)
     return True
 
 
@@ -755,26 +791,48 @@ def _nullcontext():
     yield
 
 
-def _forget(message, what):
+_ME_WORDS = ("me", "about me", "мене", "про мене", "меня", "обо мне", "про меня")
+_ALL_WORDS = ("", "all", "everything", "усе", "все", "всё")
+_forget_asked = {}  # (chat, user, "me"/"all") -> when the bot asked to confirm
+
+
+def _confirmed(app, message, kind) -> bool:
+    """Big forgets need a second [[forget ...]] within 10 minutes; the first one only asks."""
+    user = getattr(message, "from_user", None)
+    key = (message.chat.id, getattr(user, "id", None), kind)
+    now = time.time()
+    with _lock:
+        asked = _forget_asked.pop(key, 0)
+        if now - asked <= 600:
+            return True
+        _forget_asked[key] = now
+    texts = P.FORGET_CONFIRM[kind]
+    _send_text(app, message.chat.id, texts.get(P.language_code(), texts["en"]), reply_to=message.id,
+               thread_id=getattr(message, "message_thread_id", None))
+    return False
+
+
+def _forget(app, message, what):
     """
-    [[forget topic]]: drop that topic from the notes and the recent lines. [[forget all]]: wipe the chat's
-    memory, only in private or for a bot admin in a group.
+    [[forget topic]]: drop that topic from the notes and the recent lines. [[forget me]]: this person's profile;
+    [[forget all]]: the chat's memory (only in private or for a bot admin in a group). The big ones ask first
+    and can be undone with [[unforget me]] / [[unforget all]] for 30 days.
     """
     chat_id = message.chat.id
     what = (what or "").strip()
     user = getattr(message, "from_user", None)
     admin = user is not None and str(user.id) in {str(x) for x in (_cfg("ADMIN", []) or [])}
-    if what.lower().strip(" .!") in ("me", "about me", "мене", "про мене", "меня", "обо мне", "про меня"):
-        if user is not None and ai_learn.forget_profile(chat_id, user.id):
+    if what.lower().strip(" .!") in _ME_WORDS:
+        if user is not None and _confirmed(app, message, "me") and ai_learn.forget_profile(chat_id, user.id):
             logger.info(f"[AI] {chat_id} forgot the profile of {user.id}")
         return
-    if what.lower() in ("", "all", "everything", "усе", "все", "всё"):
-        if chat_id > 0 or admin:
+    if what.lower().strip(" .!") in _ALL_WORDS:
+        if (chat_id > 0 or admin) and _confirmed(app, message, "all"):
             ai_memory.forget(chat_id)
             ai_learn.forget_chat(chat_id)
             with _lock:
                 _history.pop(chat_id, None)
-            logger.info(f"[AI] {chat_id} memory wiped")
+            logger.info(f"[AI] {chat_id} memory wiped (backup kept)")
         return
     words = [w for w in re.findall(r"\w{3,}", what.lower())]
     with _lock:
@@ -857,7 +915,18 @@ def _run_actions(app, message, actions):
                 app.send_dice(chat_id, (arg or "🎲").strip()[:2] or "🎲",
                               **_reply_kwargs(message.id, thread_id))
             elif name == "forget":
-                _forget(message, arg)
+                _forget(app, message, arg)
+            elif name == "unforget":
+                user = getattr(message, "from_user", None)
+                if (arg or "").lower().strip(" .!") in _ME_WORDS:
+                    done = user is not None and ai_learn.restore_profile(user.id)
+                elif chat_id > 0 or (user is not None and _is_admin(user.id)):
+                    done = ai_memory.restore(chat_id)
+                    with _lock:
+                        _history.pop(chat_id, None)
+                else:
+                    done = False
+                logger.info(f"[AI] {chat_id} unforget {arg!r}: {done}")
             elif name in ("rule", "unrule") and arg:
                 user = getattr(message, "from_user", None)
                 if user is None or not _is_admin(user.id):
@@ -1199,7 +1268,125 @@ def _summary_memory_job(chat_id):
 ai_memory.on_idle(_summarize_later)
 
 
+# ---------------------------------------------------------------------------
+# Sleep time: during a long silence the memory is reworked in the background (lore), so answering costs nothing
+# ---------------------------------------------------------------------------
+
+_LORE_LINE_RE = re.compile(r"^\s*[-*]?\s*([^|\n]{2,80})\|\s*(.{8,400})$")
+
+
+def parse_lore(raw, limit):
+    entries = []
+    for line in (raw or "").splitlines():
+        match = _LORE_LINE_RE.match(line)
+        if not match:
+            continue
+        keys = list(dict.fromkeys(k.strip().lower() for k in match.group(1).split(",") if 2 < len(k.strip()) <= 40))[:4]
+        if keys:
+            entries.append({"keys": keys, "text": match.group(2).strip()})
+    return entries[:limit]
+
+
+def _sleep_job(chat_id):
+    try:
+        if not _chat_on(chat_id) or not ai_client.budget_ok(0.3):
+            return
+        memory = ai_memory.get(chat_id)
+        if memory.get("pending", 0) >= int(_cfg("AI_SUMMARY_MIN_MESSAGES", 6) or 6):
+            _summary_memory_job(chat_id)  # notes first, lore from the fresh notes
+            memory = ai_memory.get(chat_id)
+        with _lock:
+            items = list(_hist(chat_id))[-40:]
+        if not items:
+            return
+        limit = int(_cfg("AI_LORE_MAX", 30) or 30)
+        entries = "\n".join(f"{', '.join(e.get('keys') or [])} | {e.get('text')}" for e in memory.get("lore") or []) or "-"
+        lines = "\n".join((P.YOU + " " if i.get("own") else "") + f"{i['author']}: {i['text'][:300]}" for i in items)
+        raw = ai_client.complete(P.LORE_SYSTEM, [{"role": "user", "content": P.LORE_TASK.format(
+            entries=entries, summary=memory.get("summary") or P.NOTHING_YET, lines=lines,
+            language=P.language_name(), limit=limit)}], max_tokens=1200)
+        if not raw or raw.strip() == "-":
+            return
+        lore = parse_lore(raw, limit)
+        if lore:
+            ai_memory.set_lore(chat_id, lore)
+            logger.info(f"[AI] {chat_id} sleep time: {len(lore)} lore entries")
+    except Exception as e:
+        logger.warning(f"[AI] sleep time failed: {e}")
+
+
+def _sleep_later(chat_id):
+    if str(_cfg("AI_LORE", "on")).lower() not in ("off", "0", "false", "no"):
+        _executor.submit(_sleep_job, chat_id)
+
+
+ai_memory.on_sleep(_sleep_later)
+
+
+# ---------------------------------------------------------------------------
+# Talking first after a silence (AI_PROACTIVE_HOURS)
+# ---------------------------------------------------------------------------
+
+_app_ref = None
+_proactive_checked = {}  # group -> last check time
+
+
+def _proactive_tick():
+    app = _app_ref
+    hours = float(_cfg("AI_PROACTIVE_HOURS", 3) or 0)
+    if app is None or hours <= 0 or _quiet_hours():
+        return
+    window = re.match(r"^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$", str(_cfg("AI_PROACTIVE_WINDOW", "10-23")))
+    if window and not int(window.group(1)) <= time.localtime().tm_hour < int(window.group(2)):
+        return  # people sleep at night
+    from HELPERS import state_store
+    from HELPERS.group_helpers import paused_until
+    now = time.time()
+    for group in _cfg("ALLOWED_GROUP", []) or []:
+        try:
+            group = int(group)
+        except (TypeError, ValueError):
+            continue
+        if now - _proactive_checked.get(group, 0) < 600:
+            continue
+        _proactive_checked[group] = now
+        if not _chat_on(group) or paused_until(group) is not None or has_jobs(group):
+            continue
+        with _lock:
+            items = list(_hist(group))
+        if not items or items[-1].get("own"):
+            continue  # the persona's own line is the latest: do not talk to an empty room twice
+        silent = now - float(items[-1].get("at") or 0)
+        own_at = max((float(i.get("at") or 0) for i in items if i.get("own")), default=0)
+        last_first = float(state_store.kv_get(f"ai_proactive:{group}", 0) or 0)
+        if silent < hours * 3600 or silent > 3 * 86400 or now - last_first < 2 * hours * 3600 or now - own_at < hours * 3600:
+            continue
+        if random.random() > 0.5 or not ai_client.budget_ok(0.3):
+            continue  # not every time: a person does not either
+        state_store.kv_set(f"ai_proactive:{group}", now)
+        logger.info(f"[AI] {group} talks first after {silent / 3600:.1f} h of silence")
+        message = _proactive_message(app, group)
+        if message is not None:
+            _executor.submit(_respond, app, message, P.PROACTIVE.format(hours=f"{silent / 3600:.0f} h"), False)
+
+
+def _proactive_message(app, group):
+    """A stand-in for "the latest message" that _respond needs: the chat itself, nobody to reply to."""
+    try:
+        from types import SimpleNamespace
+        chat = SimpleNamespace(id=group, type=None, title=ai_memory.get(group).get("title") or "")
+        return SimpleNamespace(chat=chat, id=None, message_thread_id=None, from_user=None, text="", caption="",
+                               reply_to_message=None)
+    except Exception:
+        return None
+
+
+ai_memory.on_tick(_proactive_tick)
+
+
 def observe_group_message(app, message, text=None, source="text"):
+    global _app_ref
+    _app_ref = app
     """
     Every text (or transcribed voice) message in an allowed group goes through here before the
     downloader: it is remembered for context and the bot answers when addressed or in a conversation.
@@ -1389,14 +1576,22 @@ def observe_private_message(app, message, text=None) -> bool:
 
 
 def _private_job(app, message, task):
-    """In private the persona also knows what is going on in the group this person is in."""
+    """
+    In private the persona knows every group this person is in: its notes about each, the latest talk of the
+    liveliest one, the lore and what it thinks of the people this person names.
+    """
+    groups = _shared_groups(app, getattr(getattr(message, "from_user", None), "id", None))[:4]
     context = ""
-    group = _shared_group(app, getattr(getattr(message, "from_user", None), "id", None))
-    if group:
-        summary = (ai_memory.get(group).get("summary") or "").strip()
-        context = P.GROUP_CONTEXT.format(summary=summary or P.NOTHING_YET,
-                                         transcript=_transcript(group, int(_cfg("AI_GROUP_CONTEXT_MESSAGES", 12) or 12)))
-    _respond(app, message, task, False, must=True, context=context)
+    if groups:
+        titles = {g: ai_memory.get(g).get("title") or str(g) for g in groups}
+        notes = "".join(P.GROUP_NOTES.format(title=titles[g], summary=(ai_memory.get(g).get("summary") or P.NOTHING_YET)
+                                             .strip()[:700 if len(groups) > 1 else 2000]) for g in groups)
+        liveliest = max(groups, key=lambda g: float(ai_memory.get(g).get("last_at") or 0))
+        latest = P.GROUP_LATEST.format(title=titles[liveliest], transcript=_transcript(
+            liveliest, int(_cfg("AI_GROUP_CONTEXT_MESSAGES", 12) or 12)))
+        asked = getattr(message, "text", None) or getattr(message, "caption", None) or ""
+        context = P.GROUPS_CONTEXT.format(groups=notes) + latest + ai_learn.profiles_about(asked, groups, titles)
+    _respond(app, message, task, False, must=True, context=context, lore_from=tuple(groups))
 
 
 def observe_media(app, message):

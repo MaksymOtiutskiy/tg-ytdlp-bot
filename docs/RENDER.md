@@ -102,13 +102,19 @@ there is no default provider. In allowed groups it:
   answers its own latest message; when addressed it never just ignores (at least a reaction);
 - remembers: after a conversation it writes short notes about the chat (running jokes, plans, what it was
   asked for; never addresses, phones, health and the like), learns nicknames, and may grow a trait;
-  "forget about X" drops X from the notes ("forget everything" wipes them: in private, or by a bot admin). In private it also knows the notes and latest messages of the
-  group the person is in, and can post to that group when asked ("drop a meme there");
+  "forget about X" drops X from the notes. "Forget me" (that person's profile) and "forget everything" (in
+  private, or by a bot admin) first ask to confirm and can be undone for 30 days ("bring it back"). In private
+  it knows the notes of every group the person is in, the latest talk of the liveliest one and its impression
+  of anyone the person names there, so anything from the groups can be discussed; it can also post to a group
+  when asked ("drop a meme there");
+- keeps "world info" (`AI_LORE`), reworks its memory while the chat is quiet (`AI_SLEEP_MINUTES`) and may
+  start a talk itself after hours of silence (`AI_PROACTIVE_HOURS`); feelings show in the text the way people
+  type (CAPS, "!!!", stretched letters, bold), never as stage directions;
 - sees photos, stickers, GIFs and video thumbnails: each file is described once by a vision model (four
   frames of a GIF in one picture) and the description is cached, so it knows what people send and what it
   sends itself, and picks stickers and GIFs by meaning (`AI_VISION`, `AI_VISION_MODEL`);
 - understands videos: for a comment on a video it downloaded (or a video someone sent and it answers) it looks
-  at four frames in one picture and reads the first `AI_VIDEO_AUDIO_SECONDS` (45) seconds of the sound with
+  at four frames in one picture and reads the first `AI_VIDEO_AUDIO_SECONDS` (600) seconds of the sound with
   the same speech-to-text as voice messages; samples are cut while the file is on disk, only when it is
   going to comment;
 - learns the chat: every `AI_LEARN_EVERY` (25) messages one request picks up how people here phrase things
@@ -160,12 +166,17 @@ there is no default provider. In allowed groups it:
 | `AI_FALLBACK_MODEL` | empty: a model tried when the main one is rate limited (limits are per model), e.g. `openai/gpt-oss-120b` on Groq |
 | `AI_REASONING` | empty: reasoning effort; for qwen on Groq it is `none` by default, since thinking used most of the token budget (`default` keeps the provider's) |
 | `AI_VISION` | `on`: describe photos, stickers and GIFs with a vision model (about 1300 tokens a picture on qwen, each file once, only while the token budget allows); `off` = only "[photo]" labels |
-| `AI_VISION_MODEL` | empty: the model that looks at pictures; empty = `AI_MODEL` (qwen3.x on Groq sees images) |
-| `AI_VISION_BASE_URL` / `AI_VISION_API_KEY` | empty: send pictures to another OpenAI-compatible service instead of the chat model (with only a key, Gemini's `https://generativelanguage.googleapis.com/v1beta/openai/` is used); keeps the chat model's token budget for talking |
-| `AI_VIDEO_AUDIO_SECONDS` | `45`: seconds of a video's sound turned into text for a comment (`0` = none) |
+| `AI_VISION_MODEL` | empty: the model that looks at pictures; empty = the provider's default above, or `AI_MODEL` when there is no separate service |
+| `AI_VISION_API_KEY` | empty: key of a separate OpenAI-compatible vision service, so pictures don't use the chat model's token budget. The provider is guessed from the key (`AIza…` Gemini, `gsk_…` Groq, `sk-or-…` OpenRouter, `sk-…` OpenAI) or set with `AI_VISION_PROVIDER`; `GEMINI_API_KEY` works too |
+| `AI_VISION_PROVIDER` | empty: `gemini` (`gemini-flash-lite-latest`), `groq` (`qwen/qwen3.8-27b`), `openrouter` (`openrouter/free`), `openai` (`gpt-4.1-mini`), `mistral` (`mistral-small-latest`, no key prefix, so set this) |
+| `AI_VISION_BASE_URL` | empty: any other OpenAI-compatible endpoint; overrides the preset's address (use with `AI_VISION_MODEL`) |
+| `AI_VIDEO_AUDIO_SECONDS` | `600`: seconds of a video's sound turned into text (`0` = none); the model sees the start and the end of a long speech |
 | `AI_VIDEO_FRAMES` / `AI_VIDEO_FRAME_PX` | `16` / `256`: a video is shown to the model as one contact sheet: frames about every second (denser for short clips), near-duplicates dropped, each labelled with its time |
 | `AI_VIDEO_MAX_MB` | `100`: a video someone sent is looked at in full up to this size, otherwise by its thumbnail |
 | `AI_STALE_SECONDS` | `180`: messages missed while the bot was down are remembered but not answered |
+| `AI_LORE` / `AI_LORE_MAX` | `on` / `30`: "world info": short entries about the chat (people's stories, running jokes, the chat's own words), each with keywords; an entry goes into the prompt only when one of its keywords is in the latest messages, so the bot can know a lot and pay tokens only for what comes up |
+| `AI_SLEEP_MINUTES` | `90`: after this much silence the bot reworks its memory in the background (notes, then the lore), so answering later costs nothing extra; `0` = never |
+| `AI_PROACTIVE_HOURS` / `AI_PROACTIVE_WINDOW` | `3` / `10-23`: after this many hours of silence the bot may start a talk itself (an unfinished story, a running joke), at most once per two such periods and never twice in a row; `0` = never |
 | `GEMINI_API_KEY` | empty: a Google AI Studio key; pictures then go to Gemini (`gemini-flash-lite-latest`) and voice messages use Gemini speech, with a voice and manner the persona picks for itself (`TTS_PROVIDER`, `TTS_GEMINI_MODEL`, `TTS_GEMINI_VOICE`); edge-tts stays the fallback |
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
@@ -226,6 +237,12 @@ Opus voice and the 384×384 circle (the bot's profile photo with a sound wave).
 | `TTS_VOICE` | voice name, e.g. `uk-UA-OstapNeural`, `en-US-GuyNeural` (edge-tts) or `alloy` (OpenAI); empty: by the language of the text |
 | `TTS_RATE`, `TTS_PITCH` | edge-tts speed and pitch, e.g. `+10%`, `-5Hz` |
 | `TTS_BASE_URL`, `TTS_API_KEY`, `TTS_MODEL` | an OpenAI-compatible speech API instead of edge-tts |
+| `TTS_PROVIDER` | `auto`: first speech engine to try: `auto` (Gemini when a key is set, else edge-tts), `gemini`, `edge`, `openai`, `qwen`; the others are fallbacks |
+| `TTS_GEMINI_MODEL` | Gemini speech models in order; `gemini-2.5-flash-preview-tts` speaks Ukrainian better than the lite one |
+| `TTS_QWEN_SPACE`, `TTS_QWEN_SPEAKER`, `HF_TOKEN` | `qwen`: Qwen3-TTS through its public Hugging Face Space, no key; shared and rate-limited, no Ukrainian; a token raises the quota |
+
+The persona can say a line in a mood, `[[voice angry | text]]`, with cues inside: `[laughs]`, `[shouting]`,
+`[whispers]`, `[pause]`, CAPS words. Gemini acts them out; edge-tts only shifts speed and pitch.
 | `CIRCLE_IMAGE` | picture for circles instead of the profile photo |
 
 ### Agent sandbox

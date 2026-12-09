@@ -215,23 +215,65 @@ def _store_profile(chat_id, uid, name, profile):
             logger.warning(f"[LEARN] save profile failed: {e}")
 
 
+_TRASH = "ai_profiles_trash"
+_TRASH_DAYS = 30
+
+
 def forget_profile(chat_id, uid, everywhere=True) -> bool:
     """
     Drop what the persona thinks of one person: in this chat, and (everywhere=True) the general picture too.
-    True if there was something.
+    Kept in a trash for _TRASH_DAYS so restore_profile() can bring it back. True if there was something.
     """
-    uid, had = int(uid), False
+    uid, removed = int(uid), {}
     for chat in ([int(chat_id), GENERAL] if everywhere else [int(chat_id)]):
         profiles = _load_profiles(chat)
         with _lock:
-            had = (profiles.pop(uid, None) is not None) or had
+            old = profiles.pop(uid, None)
+        if old:
+            removed[str(chat)] = old
         coll = _collection(_PROFILES)
         if coll is not None:
             try:
-                had = coll.delete_one({"_id": f"{chat}:{uid}"}).deleted_count > 0 or had
+                coll.delete_one({"_id": f"{chat}:{uid}"})
             except Exception as e:
                 logger.warning(f"[LEARN] forget profile failed: {e}")
-    return had
+    trash = _collection(_TRASH)
+    if removed and trash is not None:
+        try:
+            trash.replace_one({"_id": uid}, {"_id": uid, "at": time.time(), "profiles": removed}, upsert=True)
+        except Exception as e:
+            logger.warning(f"[LEARN] profile trash failed: {e}")
+    elif removed:
+        with _lock:
+            _trash_ram[uid] = {"at": time.time(), "profiles": removed}
+    return bool(removed)
+
+
+_trash_ram = {}
+
+
+def restore_profile(uid) -> bool:
+    """Bring back what forget_profile() removed (within _TRASH_DAYS)."""
+    uid = int(uid)
+    trash = _collection(_TRASH)
+    doc = None
+    if trash is not None:
+        try:
+            doc = trash.find_one({"_id": uid})
+        except Exception as e:
+            logger.warning(f"[LEARN] profile trash read failed: {e}")
+    with _lock:
+        doc = doc or _trash_ram.pop(uid, None)
+    if not doc or time.time() - float(doc.get("at", 0)) > _TRASH_DAYS * 86400:
+        return False
+    for chat, old in (doc.get("profiles") or {}).items():
+        _store_profile(int(chat), uid, old.get("name", ""), old.get("profile", ""))
+    if trash is not None:
+        try:
+            trash.delete_one({"_id": uid})
+        except Exception:
+            pass
+    return True
 
 
 def forget_chat(chat_id):
@@ -510,6 +552,52 @@ def profiles_hint(chat_id, uids) -> str:
         if len(lines) >= 4:
             break
     return P.LEARN_PROFILES_HINT.format(lines="\n".join(lines)) if lines else ""
+
+
+def _name_re(name):
+    stems = []
+    for word in re.findall(r"\w{3,}", (name or "").lower()):
+        stems.append(re.escape(word[:-2] if len(word) >= 6 else word))
+    return re.compile(r"\b(" + "|".join(stems) + r")\w{0,4}\b", re.IGNORECASE) if stems else None
+
+
+def profiles_about(text, groups, titles=None) -> str:
+    """
+    In a private chat: impressions of the people the text names, from every given group (general part plus
+    how they are in each group). '' if nobody known is named.
+    """
+    if not text:
+        return ""
+    titles = titles or {}
+    try:
+        general = _load_profiles(GENERAL)
+        local = {int(g): _load_profiles(g) for g in groups or []}
+    except Exception:
+        return ""
+    with _lock:
+        names = {}
+        for uid, row in general.items():
+            names[uid] = row.get("name") or ""
+        for rows in local.values():
+            for uid, row in rows.items():
+                names.setdefault(uid, row.get("name") or "")
+    lines = []
+    for uid, name in names.items():
+        pattern = _name_re(name)
+        if not pattern or not pattern.search(text):
+            continue
+        with _lock:
+            parts = [(general.get(uid) or {}).get("profile") or ""]
+            for group, rows in local.items():
+                here = (rows.get(uid) or {}).get("profile")
+                if here:
+                    parts.append(f"in «{titles.get(group) or group}»: {here}")
+        text_parts = "; ".join(p for p in parts if p)
+        if text_parts:
+            lines.append(P.LEARN_PROFILE_LINE.format(name=name or "?", profile=text_parts))
+        if len(lines) >= 4:
+            break
+    return P.PROFILES_ABOUT.format(lines="\n".join(lines)) if lines else ""
 
 
 # ---------------------------------------------------------------------------
