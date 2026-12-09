@@ -289,7 +289,7 @@ class Config(object):
     AI_CONVERSATION_MINUTES = 5       # after a mention, keep listening to the chat this long
     AI_CONVERSATION_COOLDOWN = 90     # in a conversation, not addressed: at most one reply per N seconds
     AI_MEMBER_NAMES = None            # names people use for each other ("Max,Ann"): such messages are not for the bot
-    AI_PAUSE_DEFAULT_MINUTES = 30     # "go have a smoke" without a time
+    AI_PAUSE_DEFAULT_MINUTES = 30     # "take a break" without a time
     AI_SUMMARY_IDLE_MINUTES = 20      # after this long without messages the persona updates its notes about the chat
     AI_SUMMARY_EVERY = 30             # ...or after this many new messages (0 = only after a pause)
     AI_SUMMARY_MIN_MESSAGES = 6       # fewer new messages are not worth a note

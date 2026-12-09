@@ -1440,7 +1440,7 @@ def observe_group_message(app, message, text=None, source="text"):
             _executor.submit(_respond, app, message, task, True, False, True, True)
         return
     if pause is not None:
-        return  # on a smoke break: quiet unless addressed directly
+        return  # on a break: quiet unless addressed directly
     if (_in_conversation(chat_id) and not link_only and not _addressed_to_someone_else(app, message, text)
             and _conversation_cooldown_ok(chat_id)):
         task = P.CONVERSATION.format(author=author, link=P.CONVERSATION_LINK if has_link else "")
