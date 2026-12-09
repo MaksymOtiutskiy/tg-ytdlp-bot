@@ -161,8 +161,12 @@ there is no default provider. In allowed groups it:
 | `AI_REASONING` | empty: reasoning effort; for qwen on Groq it is `none` by default, since thinking used most of the token budget (`default` keeps the provider's) |
 | `AI_VISION` | `on`: describe photos, stickers and GIFs with a vision model (about 1300 tokens a picture on qwen, each file once, only while the token budget allows); `off` = only "[photo]" labels |
 | `AI_VISION_MODEL` | empty: the model that looks at pictures; empty = `AI_MODEL` (qwen3.x on Groq sees images) |
-| `AI_VISION_BASE_URL` / `AI_VISION_API_KEY` | empty: send pictures to another OpenAI-compatible service instead of the chat model, e.g. Gemini's free tier `https://generativelanguage.googleapis.com/v1beta/openai/` with `AI_VISION_MODEL=gemini-2.5-flash`; keeps the chat model's token budget for talking |
+| `AI_VISION_BASE_URL` / `AI_VISION_API_KEY` | empty: send pictures to another OpenAI-compatible service instead of the chat model (with only a key, Gemini's `https://generativelanguage.googleapis.com/v1beta/openai/` is used); keeps the chat model's token budget for talking |
 | `AI_VIDEO_AUDIO_SECONDS` | `45`: seconds of a video's sound turned into text for a comment (`0` = none) |
+| `AI_VIDEO_FRAMES` / `AI_VIDEO_FRAME_PX` | `16` / `256`: a video is shown to the model as one contact sheet: frames about every second (denser for short clips), near-duplicates dropped, each labelled with its time |
+| `AI_VIDEO_MAX_MB` | `100`: a video someone sent is looked at in full up to this size, otherwise by its thumbnail |
+| `AI_STALE_SECONDS` | `180`: messages missed while the bot was down are remembered but not answered |
+| `GEMINI_API_KEY` | empty: a Google AI Studio key; pictures then go to Gemini (`gemini-flash-lite-latest`) and voice messages use Gemini speech, with a voice and manner the persona picks for itself (`TTS_PROVIDER`, `TTS_GEMINI_MODEL`, `TTS_GEMINI_VOICE`); edge-tts stays the fallback |
 | `AI_PRIVATE_USERS` | who can chat with the persona in private: empty = admins (`OWNER_ID`/`ADMIN_IDS`), `123,456`, `all`, or `off` |
 | `AI_MAX_REPLIES_PER_HOUR` | `0` = no limit |
 | `AI_HISTORY_SIZE` | `40` recent messages as context and style |

@@ -70,8 +70,102 @@ def _api_available() -> bool:
     return bool(_cfg("TTS_BASE_URL") and _cfg("TTS_MODEL"))
 
 
+def gemini_key() -> str:
+    """GEMINI_API_KEY (or AI_VISION_API_KEY when the vision service is Google's)."""
+    key = _cfg("GEMINI_API_KEY", "")
+    if not key and "googleapis.com" in str(_cfg("AI_VISION_BASE_URL", "") or "googleapis.com"):
+        key = _cfg("AI_VISION_API_KEY", "")
+    return key or ""
+
+
+def _gemini_available() -> bool:
+    return bool(gemini_key()) and str(_cfg("TTS_PROVIDER", "auto")).lower() in ("auto", "gemini")
+
+
 def enabled() -> bool:
-    return bool(_ffmpeg()) and (_edge_available() or _api_available())
+    return bool(_ffmpeg()) and (_gemini_available() or _edge_available() or _api_available())
+
+
+# Gemini's prebuilt voices with their character, for the persona to choose from
+GEMINI_VOICES = {
+    "Zephyr": "bright", "Puck": "upbeat", "Charon": "informative", "Kore": "firm", "Fenrir": "excitable",
+    "Leda": "youthful", "Orus": "firm", "Aoede": "breezy", "Callirrhoe": "easy-going", "Autonoe": "bright",
+    "Enceladus": "breathy", "Iapetus": "clear", "Umbriel": "easy-going", "Algieba": "smooth", "Despina": "smooth",
+    "Erinome": "clear", "Algenib": "gravelly", "Rasalgethi": "informative", "Laomedeia": "upbeat",
+    "Achernar": "soft", "Alnilam": "firm", "Schedar": "even", "Gacrux": "mature", "Pulcherrima": "forward",
+    "Achird": "friendly", "Zubenelgenubi": "casual", "Vindemiatrix": "gentle", "Sadachbia": "lively",
+    "Sadaltager": "knowledgeable", "Sulafat": "warm",
+}
+
+
+def _gemini_persona():
+    """{"voice", "style"}: the persona picks a Gemini voice and how it speaks, once (MongoDB kv "ai_voice:gemini")."""
+    if "gemini" in _chosen:
+        return _chosen["gemini"]
+    from HELPERS import state_store
+    stored = state_store.kv_get("ai_voice:gemini") if state_store.enabled() else None
+    if isinstance(stored, dict) and stored.get("voice") in GEMINI_VOICES:
+        _chosen["gemini"] = stored
+        return stored
+    choice = {"voice": _cfg("TTS_GEMINI_VOICE", "") or "Algenib", "style": ""}
+    try:
+        import json
+        from HELPERS import ai_client, persona_store
+        from HELPERS import ai_prompts as P
+        voices = "\n".join(f"{name} ({kind})" for name, kind in GEMINI_VOICES.items())
+        raw = ai_client.complete(P.PICK_VOICE_SYSTEM.format(character=(persona_store.get_text() or "")[-2500:]),
+                                 [{"role": "user", "content": P.PICK_GEMINI_VOICE.format(voices=voices)}],
+                                 max_tokens=200)
+        found = json.loads(re.search(r"\{.*\}", raw or "", re.DOTALL).group(0))
+        if found.get("voice") in GEMINI_VOICES and not _cfg("TTS_GEMINI_VOICE", ""):
+            choice["voice"] = found["voice"]
+        choice["style"] = str(found.get("style") or "")[:200]
+        logger.info(f"[VOICE] persona picked Gemini voice {choice}")
+        if state_store.enabled():
+            state_store.kv_set("ai_voice:gemini", choice)
+    except Exception as e:
+        logger.info(f"[VOICE] could not pick a Gemini voice: {e}")
+    _chosen["gemini"] = choice
+    return choice
+
+
+def _speak_gemini(text, out_path, voice=""):
+    """Gemini speech: natural, follows a way of speaking ("lazily, with a smirk"); WAV -> mp3."""
+    import base64
+    import requests
+    persona = _gemini_persona()
+    style = persona.get("style") or ""
+    prompt = f"{style}:\n{text}" if style else text
+    body = {"contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {
+                "prebuiltVoiceConfig": {"voiceName": voice if voice in GEMINI_VOICES else persona["voice"]}}}}}
+    last = ""
+    for model in [m.strip() for m in str(_cfg("TTS_GEMINI_MODEL", "gemini-3.8-flash-lite-tts,gemini-2.5-flash-preview-tts")).split(",") if m.strip()]:
+        response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                 headers={"x-goog-api-key": gemini_key()}, json=body, timeout=90)
+        data = response.json()
+        if "error" in data:
+            last = f"{model}: {data['error'].get('message', '')[:150]}"
+            continue
+        part = data["candidates"][0]["content"]["parts"][0]["inlineData"]
+        audio = base64.b64decode(part["data"])
+        wav = out_path + ".wav"
+        if audio[:4] == b"RIFF":
+            with open(wav, "wb") as f:
+                f.write(audio)
+        else:  # raw 16-bit PCM, 24 kHz mono
+            import wave
+            with wave.open(wav, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(24000)
+                w.writeframes(audio)
+        ok = _run_ffmpeg(["-i", wav, "-b:a", "64k", out_path])
+        os.remove(wav)
+        if ok:
+            return
+        last = f"{model}: ffmpeg failed"
+    raise RuntimeError(last or "no Gemini TTS model")
 
 
 def text_language(text: str) -> str:
@@ -191,7 +285,8 @@ def synthesize(text: str, folder: str, voice: str = "", name: str = "speech") ->
         return ""
     out = os.path.join(folder, name + ".mp3")
     errors = []
-    for backend, available in ((_speak_edge, _edge_available()), (_speak_api, _api_available())):
+    backends = ((_speak_gemini, _gemini_available()), (_speak_edge, _edge_available()), (_speak_api, _api_available()))
+    for backend, available in backends:
         if not available:
             continue
         try:

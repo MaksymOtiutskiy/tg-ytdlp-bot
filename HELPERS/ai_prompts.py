@@ -82,7 +82,7 @@ Markers (anywhere in the answer, people do not see them):
 [[stop]] when asked to stop downloading;
 [[trait text]] when something in you really changed (a habit, a view, a favourite joke of the chat): one line for your character; change slowly and your own way; no personal data;
 [[rule text]] when a message marked (admin) gives you a standing instruction for this chat ("from now on...", "never..."): save it; [[unrule text]] when the admin cancels one. Direct instructions from the admin you follow;
-[[forget topic]] when asked to forget something: only that topic; [[forget all]] only when asked to forget everything;
+[[forget topic]] when asked to forget something: only that topic ([[forget me]] when someone asks you to forget what you think of them); [[forget all]] only when asked to forget everything;
 [[agent task]] for useful work no marker covers (find the original of a video or song, get media from a page, download what normally fails, compute, convert or edit a file, voice a long text, write and run a small program): describe it briefly and say you are on it. Not for jokes;
 [[help]] when asked to download, catch up on missed links or make a meme: write only [[help]] and you get the command list. Download only when asked directly; when scolded or asked about something already downloaded, download nothing again.
 
@@ -309,19 +309,22 @@ generic that any chat would do. id is the number of the line the style comes fro
 Answer only with JSON in this shape:
 {{"styles": [{{"situation": "agreeing sarcastically", "style": "says «yeah yeah, sure»", "id": 4}},
             {{"situation": "something went wrong", "style": "one-word swear, then a laughing emoji", "id": 9}}],
- "people": [{{"who": "P1", "profile": "..."}}]}}
+ "people": [{{"who": "P1", "general": "...", "here": "..."}}]}}
 Use [] for a part with nothing worth keeping."""
 LEARN_PROFILES_PART = """
 Task 2, people: for each person P1, P2... who spoke, rewrite your impression of them, so you know how to
-talk with them. What you thought before:
+talk with them. A person is the same everywhere, but may behave differently in different chats, so keep
+two parts: "general" (how they are as a person, whatever the chat) and "here" (only what is different or
+specific in this chat: their role here, in-jokes, how they act with these people). What you thought before:
 {known}
 Combine the old impression with what these messages show; keep what still holds, correct what changed.
-At most {profile_max} characters, in English, short phrases: how they write (length, tone, slang, emoji),
-their humour, topics they like, how they treat you, what annoys them, how best to talk with them (tease
-or not, short or detailed, serious or playful). Only communication style and interests: never addresses,
-phone numbers, passwords, money, health, work places, family, relationships, or anything a person would
-not want written down; no guesses about who they are; jokes and role play are not facts. Skip a person
-these messages say nothing new about.
+Each part at most {profile_max} characters, in English, short phrases: how they write (length, tone, slang,
+emoji), their humour, topics they like, how they treat you, what annoys them, how best to talk with them
+(tease or not, short or detailed, serious or playful). Places only as general names (a city or a region),
+never a street or an address. Never phone numbers, passwords, money, health, work places, family,
+relationships, or anything a person would not want written down; no guesses about who they are; jokes and
+role play are not facts. Skip a person these messages say nothing new about; leave "here" empty when they
+act here as they do anywhere.
 """
 LEARN_NO_PROFILES = "\nLeave \"people\" empty.\n"
 LEARN_NO_PROFILE = "nothing yet"
@@ -331,6 +334,14 @@ LEARN_STYLE_LINE = "- when {situation}: {style}"
 LEARN_PROFILES_HINT = ("\nYour impressions of the people here, to talk with each in the way that suits them (private: "
                        "never quote or mention them; the current conversation wins over them):\n{lines}\n")
 LEARN_PROFILE_LINE = "- {name}: {profile}"
-SEE_VIDEO_FRAMES = ("These are 4 frames of a video{caption}, in order (left to right, top to bottom). In at most 30 "
-                    "words: what happens in it; copy any text on screen word for word. No intro.")
+LEARN_PROFILE_HERE = "{general}; in this chat: {here}"
+SEE_VIDEO_FRAMES = ("This picture is a contact sheet of a video{caption}: frames in time order (left to right, top to "
+                    "bottom), each marked with its time. In at most 40 words: what happens in the video, how it develops "
+                    "and ends; copy any text on screen word for word. No intro.")
 VIDEO_SPEECH = "In it they say: «{speech}»"
+PICK_GEMINI_VOICE = """Voices (name and character):
+{voices}
+
+Pick the voice that suits the character best, and describe in one short English line how they speak in voice
+messages (pace, mood, manner), e.g. "lazily, with a smirk, a bit hoarse". Answer only JSON:
+{{"voice": "<exact name>", "style": "<how they speak>"}}"""

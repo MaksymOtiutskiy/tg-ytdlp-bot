@@ -51,7 +51,8 @@ _STYLES_PER_CALL = 10
 
 _lock = threading.RLock()
 _styles = {}               # chat -> list of {"_id", "situation", "style", "count", "last"}
-_profiles = {}             # chat -> {uid: {"name", "profile", "at"}}
+_profiles = {}             # chat -> {uid: {"name", "profile", "at"}}; chat GENERAL = the person anywhere
+GENERAL = 0
 _marks = {}                # chat -> (at, id) of the last message already learned from
 _running = set()
 
@@ -214,18 +215,22 @@ def _store_profile(chat_id, uid, name, profile):
             logger.warning(f"[LEARN] save profile failed: {e}")
 
 
-def forget_profile(chat_id, uid) -> bool:
-    """Drop what the persona thinks of one person in one chat. True if there was something."""
-    chat_id, uid = int(chat_id), int(uid)
-    profiles = _load_profiles(chat_id)
-    with _lock:
-        had = profiles.pop(uid, None) is not None
-    coll = _collection(_PROFILES)
-    if coll is not None:
-        try:
-            had = coll.delete_one({"_id": f"{chat_id}:{uid}"}).deleted_count > 0 or had
-        except Exception as e:
-            logger.warning(f"[LEARN] forget profile failed: {e}")
+def forget_profile(chat_id, uid, everywhere=True) -> bool:
+    """
+    Drop what the persona thinks of one person: in this chat, and (everywhere=True) the general picture too.
+    True if there was something.
+    """
+    uid, had = int(uid), False
+    for chat in ([int(chat_id), GENERAL] if everywhere else [int(chat_id)]):
+        profiles = _load_profiles(chat)
+        with _lock:
+            had = (profiles.pop(uid, None) is not None) or had
+        coll = _collection(_PROFILES)
+        if coll is not None:
+            try:
+                had = coll.delete_one({"_id": f"{chat}:{uid}"}).deleted_count > 0 or had
+            except Exception as e:
+                logger.warning(f"[LEARN] forget profile failed: {e}")
     return had
 
 
@@ -336,9 +341,12 @@ def build_learn_prompt(chat_id, batch):
         rows.append(f"[{number}] {label}{author}: {text}")
     known = ""
     if with_profiles and people:
-        profiles = _load_profiles(chat_id)
-        known = "\n".join(f"{label} {name}: {profiles[uid]['profile']}" if uid in profiles else
-                          f"{label} {name}: {P.LEARN_NO_PROFILE}" for label, (uid, name) in people.items())
+        here, general = _load_profiles(chat_id), _load_profiles(GENERAL)
+
+        def _known(uid):
+            return (f"general: {general.get(uid, {}).get('profile') or P.LEARN_NO_PROFILE} | "
+                    f"here: {here.get(uid, {}).get('profile') or P.LEARN_NO_PROFILE}")
+        known = "\n".join(f"{label} {name}: {_known(uid)}" for label, (uid, name) in people.items())
     prompt = P.LEARN.format(lines="\n".join(rows), styles_max=_STYLES_PER_CALL, profile_max=_PROFILE_MAX,
                             profiles=P.LEARN_PROFILES_PART.format(known=known, profile_max=_PROFILE_MAX)
                             if known else P.LEARN_NO_PROFILES)
@@ -417,13 +425,20 @@ def learn(chat_id, batch) -> dict:
             if not isinstance(entry, dict):
                 continue
             label = str(entry.get("who") or "").strip().upper().split(" ")[0]
-            text = re.sub(r"\bP\d+\b", lambda m: people[m.group(0)][1] if m.group(0) in people else m.group(0),
-                          str(entry.get("profile") or ""))
-            profile = _clean_profile(text)
-            if label in people and profile:
-                uid, name = people[label]
-                _store_profile(chat_id, uid, name, profile)
-                updated += 1
+            if label not in people:
+                continue
+            uid, name = people[label]
+
+            def _text(key):
+                return _clean_profile(re.sub(r"\bP\d+\b",
+                                             lambda m: people[m.group(0)][1] if m.group(0) in people else m.group(0),
+                                             str(entry.get(key) or "")))
+            general, here = _text("general") or _text("profile"), _text("here")
+            if general:
+                _store_profile(GENERAL, uid, name, general)  # the same person in every chat
+            if here:
+                _store_profile(chat_id, uid, name, here)     # how they are in this group
+            updated += bool(general or here)
     return {"styles": written, "profiles": updated}
 
 
@@ -467,11 +482,13 @@ def expressions_hint(chat_id, k=3) -> str:
 
 
 def profiles_hint(chat_id, uids) -> str:
-    """Impressions of the given people (e.g. who is in the transcript) in this chat, '' if none."""
+    """
+    Impressions of the given people (e.g. who is in the transcript): who they are in general plus how they
+    are in this group; in a private chat only the general part ('' if nothing is known).
+    """
     try:
-        if int(chat_id) >= 0:
-            return ""
-        profiles = _load_profiles(chat_id)
+        general = _load_profiles(GENERAL)
+        local = _load_profiles(chat_id) if int(chat_id) < 0 else {}
     except Exception:
         return ""
     lines, seen = [], set()
@@ -484,9 +501,12 @@ def profiles_hint(chat_id, uids) -> str:
             continue
         seen.add(uid)
         with _lock:
-            entry = profiles.get(uid)
-        if entry and entry.get("profile"):
-            lines.append(P.LEARN_PROFILE_LINE.format(name=entry.get("name") or "?", profile=entry["profile"]))
+            whole, here = general.get(uid) or {}, local.get(uid) or {}
+        text = whole.get("profile") or ""
+        if here.get("profile"):
+            text = P.LEARN_PROFILE_HERE.format(general=text, here=here["profile"]) if text else here["profile"]
+        if text:
+            lines.append(P.LEARN_PROFILE_LINE.format(name=here.get("name") or whole.get("name") or "?", profile=text))
         if len(lines) >= 4:
             break
     return P.LEARN_PROFILES_HINT.format(lines="\n".join(lines)) if lines else ""

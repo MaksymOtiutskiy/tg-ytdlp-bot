@@ -543,7 +543,7 @@ def _think(chat_id, task: str, context: str = ""):
     system = _system_prompt(chat_id)  # stable: the provider caches it
     with _lock:
         uids = list(dict.fromkeys(i.get("uid") for i in list(_hist(chat_id))[-20:] if i.get("uid") and not i.get("own")))
-    learned = (ai_learn.expressions_hint(chat_id) + ai_learn.profiles_hint(chat_id, uids)) if int(chat_id) < 0 else ""
+    learned = (ai_learn.expressions_hint(chat_id) if int(chat_id) < 0 else "") + ai_learn.profiles_hint(chat_id, uids)
     content = _where(chat_id) + _memory_text(chat_id) + learned + context + P.HISTORY.format(transcript=_transcript(chat_id), task=task + _habits(chat_id))
     messages = [{"role": "user", "content": content}]
     steps = int(_cfg("AI_TOOL_STEPS", 2) or 2)
@@ -764,6 +764,10 @@ def _forget(message, what):
     what = (what or "").strip()
     user = getattr(message, "from_user", None)
     admin = user is not None and str(user.id) in {str(x) for x in (_cfg("ADMIN", []) or [])}
+    if what.lower().strip(" .!") in ("me", "about me", "мене", "про мене", "меня", "обо мне", "про меня"):
+        if user is not None and ai_learn.forget_profile(chat_id, user.id):
+            logger.info(f"[AI] {chat_id} forgot the profile of {user.id}")
+        return
     if what.lower() in ("", "all", "everything", "усе", "все", "всё"):
         if chat_id > 0 or admin:
             ai_memory.forget(chat_id)
@@ -1024,6 +1028,18 @@ def _summary_job(app, message, metas):
 # Incoming group messages
 # ---------------------------------------------------------------------------
 
+def _stale(message) -> bool:
+    """
+    A message from before the bot (re)started: Telegram delivers what was missed all at once. Such messages
+    are remembered as context, but answering a dozen old messages at once is not what a person does.
+    """
+    date = getattr(message, "date", None)
+    try:
+        return date is not None and time.time() - date.timestamp() > float(_cfg("AI_STALE_SECONDS", 180) or 180)
+    except Exception:
+        return False
+
+
 def _bot_id(app):
     return getattr(getattr(app, "me", None), "id", None)
 
@@ -1198,7 +1214,7 @@ def observe_group_message(app, message, text=None, source="text"):
     label = P.VOICE + text if source == "voice" else text
     _remember(chat_id, _author(message), _reply_context(app, message) + label, message.id,
               user_id=getattr(getattr(message, "from_user", None), "id", None), raw=text)
-    if not _chat_on(chat_id) or text.startswith("/"):
+    if not _chat_on(chat_id) or text.startswith("/") or _stale(message):
         return
 
     author = _author(message)
@@ -1365,6 +1381,8 @@ def observe_private_message(app, message, text=None) -> bool:
     author = _author(message)
     _remember(chat_id, author, _reply_context(app, message) + (P.VOICE + text if voice else text), message.id,
               user_id=user.id, raw=text)
+    if _stale(message):
+        return True
     task = P.PRIVATE.format(author=author)
     _executor.submit(_private_job, app, message, task)
     return True
@@ -1408,7 +1426,7 @@ def observe_media(app, message):
               message.id, user_id=getattr(getattr(message, "from_user", None), "id", None), raw=caption or None)
     from HELPERS.group_helpers import paused_until
     addressed = bool(caption) and _is_addressed(app, message, caption)
-    answer = _chat_on(chat_id) and (addressed or (_in_conversation(chat_id) and paused_until(chat_id) is None)) \
+    answer = _chat_on(chat_id) and not _stale(message) and (addressed or (_in_conversation(chat_id) and paused_until(chat_id) is None)) \
         and _can_reply(chat_id, spontaneous=False)
     _executor.submit(_media_job, app, message, answer, addressed)
     if not answer and caption and not _URL_RE.search(caption):

@@ -136,12 +136,13 @@ def describe(app, message, force=False) -> str:
     if kind == "sticker_tgs":
         title = getattr(media, "set_name", "") or ""
         return P.SEE_TGS.format(emoji=getattr(media, "emoji", "") or "", set=title).strip()
-    if not file_id or not _ffmpeg() or not ai_client.budget_ok(0.8 if force else 0.5):
+    if not file_id or not _ffmpeg() or not (ai_client.vision_separate() or ai_client.budget_ok(0.8 if force else 0.5)):
         return ""
     folder = tempfile.mkdtemp(prefix="see-")
     try:
         size = getattr(media, "file_size", 0) or 0
-        if kind == "video" and force and getattr(media, "file_id", None) and 0 < size <= 20 * 1024 * 1024:
+        if kind == "video" and force and getattr(media, "file_id", None) and \
+                0 < size <= _setting("AI_VIDEO_MAX_MB", 100) * 1024 * 1024:
             path = app.download_media(media.file_id, file_name=os.path.join(folder, "video"))
             found = analyze_samples(video_samples(path, folder, getattr(media, "duration", 0)),
                                     getattr(message, "caption", None) or "", force=True)
@@ -182,30 +183,92 @@ def _seconds(path) -> float:
         return 0.0
 
 
+def _setting(name, default):
+    value = getattr(Config, name, None) or os.environ.get(name)
+    try:
+        return type(default)(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def contact_sheet(path, folder, duration=0) -> str:
+    """
+    One picture that shows the whole video: frames sampled about every second (several per second for short
+    clips, sparser for long ones), near-duplicates dropped (a static shot gives one frame), then up to
+    AI_VIDEO_FRAMES of them evenly picked and laid out in a grid, each with its time. A picture costs the
+    model the same whatever is on it, so many small frames in one picture are much cheaper than many pictures.
+    """
+    duration = float(duration or 0) or _seconds(path) or 10.0
+    limit = max(4, _setting("AI_VIDEO_FRAMES", 16))
+    rate = min(4.0, max(limit * 4 / duration, 1.0)) if duration <= 60 else max(limit * 4 / duration, 0.05)
+    cell = _setting("AI_VIDEO_FRAME_PX", 256)
+    cmd = [_ffmpeg(), "-loglevel", "error", "-y"]
+    if duration > 180:
+        cmd += ["-skip_frame", "nokey"]  # long video: key frames are enough and decode much faster
+    cmd += ["-i", path, "-vf", f"fps={rate:.4f},mpdecimate=hi=64*24:lo=64*8:frac=0.5,scale={cell}:-2",
+            "-fps_mode", "vfr", "-frame_pts", "1", "-q:v", "5", os.path.join(folder, "fr_%d.jpg")]
+    subprocess.run(cmd, capture_output=True, timeout=300)
+    found = sorted((int(re.sub(r"\D", "", f) or 0), f) for f in os.listdir(folder) if f.startswith("fr_"))
+    if not found:
+        return ""
+    found = _distinct(folder, found)
+    if len(found) > limit:  # evenly over the whole video
+        found = [found[round(i * (len(found) - 1) / (limit - 1))] for i in range(limit)]
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        images = [Image.open(os.path.join(folder, f)).convert("RGB") for _, f in found]
+        w = cell
+        h = max(i.height for i in images)
+        cols = 1 if len(images) == 1 else 2 if len(images) <= 4 else 3 if len(images) <= 9 else 4
+        rows = (len(images) + cols - 1) // cols
+        sheet = Image.new("RGB", (cols * w, rows * h), "black")
+        try:
+            font = ImageFont.load_default(size=max(12, cell // 12))
+        except TypeError:
+            font = ImageFont.load_default()
+        draw = ImageDraw.Draw(sheet)
+        for n, ((index, _), image) in enumerate(zip(found, images)):
+            x, y = (n % cols) * w, (n // cols) * h
+            sheet.paste(image, (x, y + (h - image.height) // 2))
+            moment = index / rate
+            label = (f"{int(moment) // 60}:{int(moment) % 60:02d}" if duration > 20
+                     else f"{int(moment) // 60}:{moment % 60:04.1f}")
+            draw.rectangle([x, y, x + len(label) * cell // 20 + 8, y + cell // 10], fill="black")
+            draw.text((x + 4, y + 2), label, fill="yellow", font=font)
+        out = os.path.join(folder, "frames.jpg")
+        sheet.save(out, quality=80)
+        return out
+    except Exception as e:
+        logger.info(f"[VISION] contact sheet failed: {e}")
+        return os.path.join(folder, found[len(found) // 2][1])
+
+
+def _distinct(folder, found):
+    """Drop frames that look almost like the previous kept one (16x16 grey thumbnails, mean difference)."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return found
+    kept, last = [], None
+    for item in found:
+        try:
+            thumb = list(Image.open(os.path.join(folder, item[1])).convert("L").resize((16, 16)).getdata())
+        except Exception:
+            continue
+        if last is None or sum(abs(a - b) for a, b in zip(thumb, last)) / 256 > 6:
+            kept.append(item)
+            last = thumb
+    return kept or found[:1]
+
+
 def video_samples(path, folder, duration=0) -> dict:
-    """Cut what is needed to understand a video: frames.jpg (4 frames tiled) and audio.mp3 (first seconds)."""
+    """Cut what is needed to understand a video: frames.jpg (contact sheet) and audio.mp3 (first seconds)."""
     if not _ffmpeg() or not os.path.isfile(path):
         return {}
-    duration = float(duration or 0) or _seconds(path) or 10.0
-    frames = []
-    for n, share in enumerate((0.1, 0.35, 0.6, 0.85)):
-        out = os.path.join(folder, f"f{n}.jpg")
-        subprocess.run([_ffmpeg(), "-loglevel", "error", "-y", "-ss", f"{duration * share:.2f}", "-i", path,
-                        "-vf", "scale=320:320:force_original_aspect_ratio=decrease,pad=320:320:-1:-1:color=black",
-                        "-frames:v", "1", out], capture_output=True, timeout=60)
-        if os.path.isfile(out):
-            frames.append(out)
     result = {}
-    if len(frames) == 4:
-        tile = os.path.join(folder, "frames.jpg")
-        inputs = sum((["-i", f] for f in frames), [])
-        subprocess.run([_ffmpeg(), "-loglevel", "error", "-y", *inputs, "-filter_complex",
-                        "[0][1][2][3]xstack=inputs=4:layout=0_0|w0_0|0_h0|w0_h0", "-q:v", "4", tile],
-                       capture_output=True, timeout=60)
-        if os.path.isfile(tile):
-            result["frames"] = tile
-    elif frames:
-        result["frames"] = frames[0]
+    sheet = contact_sheet(path, folder, duration)
+    if sheet:
+        result["frames"] = sheet
     seconds = int(getattr(Config, "AI_VIDEO_AUDIO_SECONDS", 0) or os.environ.get("AI_VIDEO_AUDIO_SECONDS") or 45)
     if seconds > 0:
         audio = os.path.join(folder, "audio.mp3")
@@ -220,7 +283,7 @@ def analyze_samples(samples: dict, caption: str = "", force=False) -> dict:
     """{"frames": what happens, "speech": what is said} from video_samples(); each part only if it works."""
     found = {}
     frames = samples.get("frames")
-    if frames and enabled() and ai_client.budget_ok(0.8 if force else 0.5):
+    if frames and enabled() and (ai_client.vision_separate() or ai_client.budget_ok(0.8 if force else 0.5)):
         with open(frames, "rb") as f:
             desc = ai_client.see(P.SEE_VIDEO_FRAMES.format(caption=P.SEE_CAPTION.format(caption=caption[:200]) if caption else ""),
                                  f.read())

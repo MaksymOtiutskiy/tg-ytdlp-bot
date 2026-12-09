@@ -308,6 +308,14 @@ class Config(object):
     AI_VISION_BASE_URL = ""           # optional separate OpenAI-compatible vision service (e.g. Gemini free tier)
     AI_VISION_API_KEY = ""            # its key (set in the environment, never in this file)
     AI_VIDEO_AUDIO_SECONDS = 45       # seconds of a video's sound transcribed for a comment (0 = none)
+    AI_VIDEO_FRAMES = 16              # frames of a video in one contact sheet (duplicates dropped, each with its time)
+    AI_VIDEO_FRAME_PX = 256           # width of one frame in the sheet
+    AI_VIDEO_MAX_MB = 100             # a video someone sent is looked at in full up to this size (else its thumbnail)
+    AI_STALE_SECONDS = 180            # messages older than this (missed while the bot was down) are not answered
+    GEMINI_API_KEY = ""               # Google AI Studio key: pictures and speech through Gemini (set in the environment)
+    TTS_PROVIDER = "auto"             # auto = Gemini when a key is set, else edge-tts; or gemini / edge
+    TTS_GEMINI_MODEL = "gemini-3.8-flash-lite-tts,gemini-2.5-flash-preview-tts"  # tried in order
+    TTS_GEMINI_VOICE = ""             # fixed Gemini voice; empty = the persona picks one for its character
     AI_PRIVATE_USERS = None           # who may chat with the persona in private: None = admins (ADMIN),
                                       # "123,456" = these ids, "all" = everyone, "off" = nobody
     AI_MAX_REPLIES_PER_HOUR = 0       # 0 = no limit
