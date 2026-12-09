@@ -1845,21 +1845,50 @@ def _reply_context(app, message) -> str:
 # Links the bot does not download here: a word about them instead
 # ---------------------------------------------------------------------------
 
-def _link_metadata(url: str) -> dict:
+def _link_metadata(url: str, folder: str = None) -> dict:
+    """What yt-dlp knows about a link. With `folder`, also fetch a small copy of the video there and
+    look at it (frames and speech), so the persona can talk about a video another bot posts."""
     try:
         import yt_dlp
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 20,
                 "extract_flat": "in_playlist", "noplaylist": True}
+        cookie = getattr(Config, "COOKIE_FILE_PATH", "")
+        if cookie and os.path.isfile(cookie) and os.path.getsize(cookie) > 1000:
+            opts["cookiefile"] = cookie
+        if folder:
+            from HELPERS import ai_vision
+            max_mb = int(getattr(Config, "AI_VIDEO_MAX_MB", 100) or 100)
+            opts.update({"skip_download": False, "extract_flat": False,
+                         "noprogress": True, "format": "worst[ext=mp4][vcodec!=none][acodec!=none]/worst[vcodec!=none]/worst",
+                         "max_filesize": max_mb * 1024 * 1024, "outtmpl": os.path.join(folder, "v.%(ext)s"),
+                         "match_filter": yt_dlp.utils.match_filter_func("duration <? 1800")})
+            if ai_vision._ffmpeg():
+                opts["ffmpeg_location"] = ai_vision._ffmpeg()
         with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-        return _compact_metadata(info or {})
+            info = ydl.extract_info(url, download=bool(folder))
+        meta = _compact_metadata(info or {})
+        path = _downloaded_path(info or {}) if folder else None
+        if path:
+            from HELPERS import ai_vision
+            samples = ai_vision.video_samples(path, folder, (info or {}).get("duration") or 0)
+            if samples:
+                meta.update(ai_vision.analyze_samples(samples, meta.get("title") or ""))
+            logger.info(f"[AI] watched {url[:80]}: {', '.join(k for k in ('frames', 'speech') if meta.get(k)) or 'nothing usable'}")
+        return meta
     except Exception as e:
         logger.info(f"[AI] no metadata for {url[:80]}: {str(e).splitlines()[0][:150]}")
         return {}
 
 
 def _link_comment_job(app, message, url):
-    meta = _link_metadata(url)
+    import shutil
+    import tempfile
+    folder = tempfile.mkdtemp(prefix="link-") if _cfg("AI_LINK_WATCH", True) else None
+    try:
+        meta = _link_metadata(url, folder)
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     site = re.sub(r"^www\.", "", (re.findall(r"https?://([^/\s]+)", url) or [""])[0])
     task = P.LINK_COMMENT.format(author=_author(message), site=site,
                                  meta=json.dumps(meta, ensure_ascii=False)[:2500] if meta else P.LINK_NO_META)
@@ -1876,5 +1905,8 @@ def comment_link(app, message, url):
     if _is_addressed(app, message, text):
         return  # the persona answers it anyway (observe_group_message)
     probability = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
-    if random.random() < probability and _can_reply(chat_id, spontaneous=True):
+    roll = random.random()
+    if roll < probability and _can_reply(chat_id, spontaneous=True):
         _executor.submit(_link_comment_job, app, message, url)
+    else:
+        logger.info(f"[AI] {chat_id} skipped link not commented (chance {probability:.0%})")
