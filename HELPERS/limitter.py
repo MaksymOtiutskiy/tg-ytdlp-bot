@@ -150,6 +150,10 @@ def check_user(message):
     return True
 
 
+_admin_checked = {}  # chat id -> time the bot was last seen as admin
+_admin_asked = {}    # chat id -> time the bot last asked for admin rights
+
+
 def ensure_group_admin(app, message):
     messages = safe_get_messages(getattr(message.chat, 'id', None))
     """
@@ -160,18 +164,27 @@ def ensure_group_admin(app, message):
         chat = getattr(message, 'chat', None)
         chat_id = int(getattr(chat, 'id', 0)) if chat else 0
         if chat_id in getattr(Config, 'ALLOWED_GROUP', []):
+            import time as _time
+            known = _admin_checked.get(chat_id)
+            if known and _time.time() - known < 3600:
+                return True  # admin a moment ago: no API call for every message
             try:
                 me = app.get_me()
                 member = app.get_chat_member(chat_id, me.id)
                 status = getattr(member, 'status', None)
-                if status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-                    # Ask to grant admin. Reply in the same topic/thread when possible
-                    safe_send_message(chat_id, safe_get_messages(chat_id).HELPER_ADMIN_RIGHTS_REQUIRED_MSG, message=message)
-                    return False
-            except Exception:
-                # If check failed for any reason, be safe and request admin
+            except Exception as e:
+                # Right after a start (or on a flood wait) the check itself may fail: that says nothing about
+                # the rights, so do not ask people for admin rights the bot most likely has
+                logger.warning(f"[GROUP] admin check failed for {chat_id}: {e}")
+                return True
+            if status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                _admin_checked[chat_id] = _time.time()
+                return True
+            _admin_checked.pop(chat_id, None)
+            if _time.time() - _admin_asked.get(chat_id, 0) > 600:  # ask at most every 10 minutes
+                _admin_asked[chat_id] = _time.time()
                 safe_send_message(chat_id, safe_get_messages(chat_id).HELPER_ADMIN_RIGHTS_REQUIRED_MSG, message=message)
-                return False
+            return False
         return True
     except Exception:
         return True
