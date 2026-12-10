@@ -551,12 +551,21 @@ if __name__ == "__main__":
         agent.cleanup_workspace()
     except Exception as e:
         print(f"⚠️ Agent cleanup failed: {e}")
+    try:  # the AI client library of the chosen provider, installed now instead of at the first message
+        from HELPERS import ai_client, lazy_pip
+        if ai_client.configured():
+            lazy_pip.prefetch("anthropic" if ai_client.provider() == "anthropic" else "openai")
+    except Exception as e:
+        print(f"⚠️ AI library check failed: {e}")
 
+    from HELPERS import presence
     if not leader.enabled():
         app.start()
+        presence.online(app)
         start_channel_guard(app)
         _start_updates_keepalive(app)
         idle()
+        presence.resting(app)
         try:
             app.loop.run_until_complete(stop_channel_guard())
         except Exception:
@@ -569,6 +578,7 @@ if __name__ == "__main__":
             leader.wait_until_leader()
             _become_leader_state()
             app.start()
+            presence.online(app, standby=leader.role() == "standby")
             start_channel_guard(app)
             keepalive = _start_updates_keepalive(app)
             print(f"✅ Running as {leader.role()} leader ({leader.INSTANCE})")

@@ -67,6 +67,8 @@ def configured() -> bool:
 
 @functools.lru_cache(maxsize=1)
 def _openai():
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("openai")
     from openai import OpenAI
     # with a fallback model a rate limit should switch models at once, not wait out the retry delay
     kwargs = {"api_key": _api_key() or "none", "timeout": 60.0, "max_retries": 0 if _cfg("AI_FALLBACK_MODEL") else 2}
@@ -77,6 +79,8 @@ def _openai():
 
 @functools.lru_cache(maxsize=1)
 def _anthropic():
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("anthropic")
     import anthropic
     kwargs = {"api_key": _api_key(), "timeout": 60.0, "max_retries": 2}
     if _cfg("AI_BASE_URL"):
@@ -89,6 +93,8 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 
 def _strip_thinking(text: str) -> str:
     text = _THINK_RE.sub("", text or "")
+    if text.lstrip().startswith("<think>") and "</think>" not in text:
+        return ""  # thinking ran out of tokens before an answer: better silent than the raw thoughts
     if "</think>" in text:
         text = text.split("</think>", 1)[1]
     return text.strip()
@@ -126,6 +132,27 @@ def budget_ok(share=0.6) -> bool:
     return tpm <= 0 or recent_tokens() < tpm * share
 
 
+import contextlib
+import contextvars
+
+_deep = contextvars.ContextVar("ai_deep", default=False)
+
+
+@contextlib.contextmanager
+def deep():
+    """Within this block the model may think before answering (someone talks to the bot directly):
+    AI_REASONING_ADDRESSED: "default" = short thinking ("low") for qwen on Groq, the provider's own otherwise;
+    any effort value ("low", "high"...) as is; "off" = never."""
+    if str(_cfg("AI_REASONING_ADDRESSED", "default") or "").lower() in ("off", "0", "no", "false"):
+        yield
+        return
+    token = _deep.set(True)
+    try:
+        yield
+    finally:
+        _deep.reset(token)
+
+
 def complete(system: str, messages: list, max_tokens: int = None) -> str:
     """
     One reply for a conversation. `messages` is a list of {"role": "user"|"assistant", "content": str}.
@@ -134,6 +161,8 @@ def complete(system: str, messages: list, max_tokens: int = None) -> str:
     if not configured():
         return ""
     max_tokens = int(max_tokens or _cfg("AI_MAX_TOKENS", 2000) or 2000)
+    if _deep.get():  # thinking comes out of the same token limit as the answer
+        max_tokens = max(max_tokens, int(_cfg("AI_DEEP_MAX_TOKENS", 2500) or 2500))
     models = [model()] + [m for m in [_cfg("AI_FALLBACK_MODEL")] if m and m != model()]
     for name in models:
         try:
@@ -152,6 +181,13 @@ _no_reasoning = set()  # models that refused the reasoning parameter
 
 
 def _reasoning(name):
+    if _deep.get():
+        value = str(_cfg("AI_REASONING_ADDRESSED", "default") or "default")
+        if name in _no_reasoning:
+            return None
+        if value.lower() == "default":  # Groq's qwen thinks only with low/medium/high; others keep their own default
+            return "low" if "groq.com" in str(_cfg("AI_BASE_URL", "")) and "qwen" in str(name).lower() else None
+        return value
     value = _cfg("AI_REASONING")
     if value is None and "groq.com" in str(_cfg("AI_BASE_URL", "")) and "qwen" in str(name).lower():
         value = "none"
@@ -161,6 +197,8 @@ def _reasoning(name):
 
 
 def _complete_openai(system, messages, max_tokens, name=None) -> str:
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("openai")
     import openai
     name = name or model()
     kwargs = {}
@@ -208,6 +246,8 @@ def _complete_openai(system, messages, max_tokens, name=None) -> str:
 
 
 def _complete_anthropic(system, messages, max_tokens, name=None) -> str:
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("anthropic")
     import anthropic
     kwargs = {}
     effort = _cfg("AI_EFFORT")
@@ -287,6 +327,8 @@ def _vision_settings():
 
 @functools.lru_cache(maxsize=1)
 def _vision_client():
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("openai")
     from openai import OpenAI
     name, base, chosen = _vision_settings()
     if not base:

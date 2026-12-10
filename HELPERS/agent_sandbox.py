@@ -31,12 +31,20 @@ _module = None
 _lock = threading.Lock()
 
 
-def available() -> bool:
-    try:
-        import wasmtime  # noqa: F401
-    except ImportError:
-        return False
-    return os.path.isfile(os.path.join(RUNTIME, "python.wasm"))
+def available(prepare: bool = False) -> bool:
+    """Can code run here? With `prepare`, first fetch what is missing: the runtime (about 30 MB, once,
+    checksummed) and the wasmtime package (lazy_pip). Without it, only whether that could work."""
+    from HELPERS import lazy_pip
+    runtime = os.path.join(RUNTIME, "python.wasm")
+    if prepare:
+        if not os.path.isfile(runtime):
+            try:
+                ensure_runtime()
+            except Exception as e:
+                from HELPERS.logger import logger
+                logger.warning(f"[SANDBOX] runtime not fetched: {e}")
+        return os.path.isfile(runtime) and lazy_pip.need("wasmtime")
+    return lazy_pip.present("wasmtime") or lazy_pip.enabled()
 
 
 def ensure_runtime() -> bool:
@@ -56,6 +64,8 @@ def ensure_runtime() -> bool:
 
 def _load():
     global _engine, _module
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("wasmtime")
     import wasmtime
     if _module is None:
         config = wasmtime.Config()
@@ -68,8 +78,10 @@ def _load():
 
 def run_python(code: str, time_limit: int = TIME_LIMIT) -> str:
     """Run code in the sandbox; returns stdout+stderr (cut) and the exit status."""
-    if not available():
+    if not available(prepare=True):
         return "sandbox unavailable"
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("wasmtime")
     import wasmtime
     os.makedirs(WORKSPACE, exist_ok=True)
     with _lock:

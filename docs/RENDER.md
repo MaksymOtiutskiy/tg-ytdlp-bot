@@ -43,6 +43,8 @@ Minimal set for Render with the AI buddy: `API_ID`, `API_HASH`, `BOT_TOKEN`, `BO
 | `CATCHUP_DEFAULT`, `CATCHUP_MAX` | no | `/catchup` window: default `20`, maximum `200` messages |
 | `KEEPALIVE`, `KEEPALIVE_URL`, `KEEPALIVE_INTERVAL` | no | keep-alive ping; URL defaults to `RENDER_EXTERNAL_URL`, interval `300` s; `KEEPALIVE=0` disables |
 | `DASHBOARD_ENABLED` | no | `1` to also run the web dashboard in light mode (uses ~100 MB more RAM) |
+| `BOT_STATUS` | no | `on` (default): the bot's profile description starts with 🟢 online (🟡 when the standby took over) and 😴 resting after a clean stop; `BOT_STATUS_ONLINE` / `BOT_STATUS_RESTING` change the words |
+| `AUTO_INSTALL` | no | `1` (default): the AI client library of your provider and the agent's sandbox runtime are installed on first use; `0` = install `requirements-optional.txt` yourself |
 | `CFG_<NAME>` | no | override any `Config` attribute with a Python literal, e.g. `CFG_MAX_PLAYLIST_COUNT=20` |
 
 ## Settings menu: `/menu`
@@ -179,7 +181,8 @@ there is no default provider. In allowed groups it:
 | `AI_HYPE_VIEWS` / `AI_HYPE_LIKES` / `AI_HYPE_COMMENTS` | `1000000` / `100000` / `2000`: such a link is looked at even when the dice said no |
 | `AI_HYPE_REPLIES` | `2`: same when this many messages answer the link (0 = off) |
 | `AI_HYPE_REACTIONS` | `2`: same when the link gets this many reactions (the bot must be a group admin to see them; 0 = off) |
-| `AI_LINK_COOKIES` | cookie file for watching links, a path or an http(s) URL (Netscape format, best from a spare account): age- or region-limited posts are shown only to a logged-in account |
+| `AI_REASONING_ADDRESSED` | `default`: when someone talks to the bot directly the model thinks first (short thinking on Groq's qwen, about 150-400 tokens more), so it gets hints and references; `off` = never |
+| `INSTAGRAM_COOKIE_URL`, `TIKTOK_COOKIE_URL`, `TWITTER_COOKIE_URL`, `FACEBOOK_COOKIE_URL`, `VK_COOKIE_URL`, `YOUTUBE_COOKIE_URL` | cookies per site, an http(s) URL or a file path (Netscape format, best from a spare account), used for downloads and when the AI watches a link: age- or region-limited posts are shown only to a logged-in account. Keep the files in the git-ignored `cookies/` folder |
 | `AI_VIDEO_MAX_MB` | `100`: a video someone sent is looked at in full up to this size, otherwise by its thumbnail |
 | `AI_STALE_SECONDS` | `180`: messages missed while the bot was down are remembered but not answered |
 | `AI_LORE` / `AI_LORE_MAX` | `on` / `30`: "world info": short entries about the chat (people's stories, running jokes, the chat's own words), each with keywords; an entry goes into the prompt only when one of its keywords is in the latest messages, so the bot can know a lot and pay tokens only for what comes up |
@@ -246,7 +249,8 @@ Opus voice and the 384×384 circle (the bot's profile photo with a sound wave).
 | `TTS_RATE`, `TTS_PITCH` | edge-tts speed and pitch, e.g. `+10%`, `-5Hz` |
 | `TTS_BASE_URL`, `TTS_API_KEY`, `TTS_MODEL` | an OpenAI-compatible speech API instead of edge-tts |
 | `TTS_PROVIDER` | `auto`: first speech engine to try: `auto` (Gemini when a key is set, else edge-tts), `gemini`, `edge`, `openai`, `qwen`; the others are fallbacks |
-| `TTS_GEMINI_MODEL` | Gemini speech models in order; `gemini-2.5-flash-preview-tts` speaks Ukrainian better than the lite one |
+| `TTS_GEMINI_MODEL` | Gemini speech models in order: the lite one answers in about 3 s; `gemini-2.5-flash-preview-tts` speaks Ukrainian better but takes 30-60 s |
+| `TTS_GEMINI_TIMEOUT` | `25`: seconds one Gemini speech model may take before the next engine is tried |
 | `TTS_QWEN_SPACE`, `TTS_QWEN_SPEAKER`, `HF_TOKEN` | `qwen`: Qwen3-TTS through its public Hugging Face Space, no key; shared and rate-limited, no Ukrainian; a token raises the quota |
 
 The persona can say a line in a mood, `[[voice angry | text]]`, with cues inside: `[laughs]`, `[shouting]`,

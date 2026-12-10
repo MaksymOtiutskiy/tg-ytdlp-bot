@@ -125,6 +125,67 @@ def split_mood(arg: str):
     return "", arg
 
 
+# Sound effects on the voice, picked by the persona inside the mood: [[voice radio, tired | text]].
+# Plain ffmpeg filters, a few milliseconds of CPU. Each: (filter on the voice, extra sounds or None).
+_SR = "aformat=sample_rates=24000:channel_layouts=mono"
+_LOUD = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=24000"  # effects cut loudness: bring it back to the plain voice
+EFFECTS = {
+    # walkie-talkie: narrow band, squashed and a bit crunchy, a burst of static before and a "roger" beep after
+    "radio": ("highpass=f=500,lowpass=f=2800,acompressor=threshold=-24dB:ratio=9:attack=5:release=50,"
+              "acrusher=bits=6:mode=log:mix=0.18,volume=2.2", "radio"),
+    "phone": ("highpass=f=300,lowpass=f=3400,acompressor=threshold=-20dB:ratio=4,acrusher=bits=10:mix=0.1", None),
+    # megaphone: a horn's honky midrange, driven into hard clipping, with a short metallic ring
+    "megaphone": ("highpass=f=800,lowpass=f=3600,equalizer=f=1700:t=q:w=1.2:g=12,volume=10,"
+                  "asoftclip=type=hard:threshold=0.5,aecho=0.9:0.5:9|17:0.35|0.2,highpass=f=700", None),
+    "robot": ("afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75", None),
+    # echo: quieter, softer repeats that fade, so the voice itself stays on top
+    "echo": ("aecho=1.0:0.9:220|440|660:0.22|0.11|0.05,lowpass=f=7000", None),
+    "underwater": ("lowpass=f=450,vibrato=f=3:d=0.25,aecho=0.6:0.5:40:0.5,volume=1.6", None),
+    "helium": ("asetrate=24000*1.45,aresample=24000,atempo=0.69", None),
+    "demon": ("asetrate=24000*0.72,aresample=24000,atempo=1.39,aecho=0.8:0.7:50:0.3", None),
+}
+_EFFECT_WORDS = {
+    "radio": ("radio", "walkie", "talkie", "рац", "радио", "радіо"),
+    "phone": ("phone", "телефон"),
+    "megaphone": ("megaphone", "мегафон", "рупор", "loudspeaker"),
+    "robot": ("robot", "робот"),
+    "echo": ("echo", "cave", "эхо", "луна", "печер", "пещер"),
+    "underwater": ("underwater", "под вод", "під вод"),
+    "helium": ("helium", "chipmunk", "гелий", "гелій", "бурундук"),
+    "demon": ("demon", "monster", "демон", "монстр"),
+}
+
+
+def split_effect(mood: str):
+    """"radio, tired" -> ("radio", "tired"): a sound effect named among the mood words, and the rest."""
+    low = (mood or "").lower()
+    for name, words in _EFFECT_WORDS.items():
+        for w in words:
+            if w in low:
+                rest = re.sub(r"[\w-]*" + re.escape(w) + r"[\w-]*", "", mood, count=1, flags=re.I)
+                return name, re.sub(r"^[\s,;]+|[\s,;]+$", "", re.sub(r"\s*,\s*,", ",", rest))
+    return "", mood
+
+
+def apply_effect(src: str, effect: str, out_path: str) -> str:
+    """The voice through an effect (see EFFECTS); returns the new file, or `src` when it fails."""
+    if effect not in EFFECTS or not _ffmpeg():
+        return src
+    voice_filter, extra = EFFECTS[effect]
+    if extra == "radio":
+        graph = (f"[0:a]{_SR},{voice_filter},{_SR}[v];"
+                 f"anoisesrc=d=0.22:c=white:a=0.35,highpass=f=900,lowpass=f=3500,{_SR},afade=t=out:st=0.12:d=0.1[n];"
+                 f"sine=f=1250:d=0.09,volume=0.35,{_SR}[b1];sine=f=950:d=0.09,volume=0.35,{_SR}[b2];"
+                 f"anoisesrc=d=0.12:c=white:a=0.25,highpass=f=900,lowpass=f=3500,{_SR}[n2];"
+                 f"[n][v][b1][b2][n2]concat=n=5:v=0:a=1,{_LOUD}[out]")
+        args = ["-i", src, "-filter_complex", graph, "-map", "[out]", "-b:a", "64k", out_path]
+    else:
+        args = ["-i", src, "-af", f"{_SR},{voice_filter},{_LOUD}", "-b:a", "64k", out_path]
+    if _run_ffmpeg(args, timeout=60) and os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+        return out_path
+    return src
+
+
 def plain(text: str) -> str:
     """The words without the inline cues, for history and for engines that would read the cues aloud."""
     return re.sub(r"\s{2,}", " ", _CUE_RE.sub(" ", text or "")).strip()
@@ -206,7 +267,8 @@ def _speak_gemini(text, out_path, voice="", mood=""):
     last = ""
     for model in [m.strip() for m in str(_cfg("TTS_GEMINI_MODEL", "gemini-3.8-flash-lite-tts,gemini-2.5-flash-preview-tts")).split(",") if m.strip()]:
         response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                 headers={"x-goog-api-key": gemini_key()}, json=body, timeout=90)
+                                 headers={"x-goog-api-key": gemini_key()}, json=body,
+                                 timeout=float(_cfg("TTS_GEMINI_TIMEOUT", 25) or 25))
         data = response.json()
         if "error" in data:
             last = f"{model}: {data['error'].get('message', '')[:150]}"
@@ -388,6 +450,8 @@ def _speak_edge(text, out_path, voice="", mood=""):
 
 
 def _speak_api(text, out_path, voice="", mood=""):
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("openai")
     from openai import OpenAI
     client = OpenAI(base_url=_cfg("TTS_BASE_URL"), api_key=_cfg("TTS_API_KEY", "none"), timeout=120.0, max_retries=1)
     extra = {}
@@ -504,13 +568,24 @@ def send_spoken(app, chat_id, text, kind="voice", reply_to=None, thread_id=None,
     folder = tempfile.mkdtemp(prefix="say_")
     try:
         action = enums.ChatAction.RECORD_VIDEO_NOTE if kind == "circle" else enums.ChatAction.RECORD_AUDIO
-        try:
-            app.send_chat_action(chat_id, action, **({"message_thread_id": thread_id} if thread_id else {}))
-        except Exception:
-            pass
+        # Telegram shows "recording..." for about 5 s: repeat it until the message is sent
+        stop = threading.Event()
+
+        def _keep_recording():
+            while not stop.is_set():
+                try:
+                    app.send_chat_action(chat_id, action, **({"message_thread_id": thread_id} if thread_id else {}))
+                except Exception:
+                    pass
+                stop.wait(4)
+        threading.Thread(target=_keep_recording, daemon=True).start()
+        effect, mood = split_effect(mood)
         source = audio_path or synthesize(text, folder, voice, mood=mood)
         if not source:
             return False
+        if effect:
+            source = apply_effect(source, effect, os.path.join(folder, "fx.mp3"))
+            logger.info(f"[VOICE] {chat_id} effect {effect}")
         kwargs = {}
         if reply_to:
             kwargs["reply_parameters"] = ReplyParameters(message_id=reply_to)
@@ -532,4 +607,8 @@ def send_spoken(app, chat_id, text, kind="voice", reply_to=None, thread_id=None,
         logger.warning(f"[VOICE] sending {kind} failed: {e}")
         return False
     finally:
+        try:
+            stop.set()
+        except NameError:
+            pass
         shutil.rmtree(folder, ignore_errors=True)

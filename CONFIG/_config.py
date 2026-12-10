@@ -319,7 +319,7 @@ class Config(object):
     AI_HYPE_COMMENTS = 2000
     AI_HYPE_REPLIES = 2               # ...and so is one that this many messages answer (0 = off)
     AI_HYPE_REACTIONS = 2             # ...or that gets this many reactions (the bot must be an admin to see them; 0 = off)
-    AI_LINK_COOKIES = ""              # cookie file (path or URL) for watching links; some posts need a logged-in account
+    AI_REASONING_ADDRESSED = "default"  # let the model think when someone talks to the bot directly ("off" = never)
     AI_LORE = "on"                    # keyword-triggered notes ("world info"), rebuilt during long silences
     AI_LORE_MAX = 30                  # lore entries per chat
     AI_SLEEP_MINUTES = 90             # silence after which the memory is reworked in the background (0 = never)
@@ -327,7 +327,8 @@ class Config(object):
     AI_PROACTIVE_WINDOW = "10-23"     # only in these hours
     GEMINI_API_KEY = ""               # Google AI Studio key: pictures and speech through Gemini (set in the environment)
     TTS_PROVIDER = "auto"             # first speech engine to try: auto (Gemini with a key, else edge-tts) / gemini / edge / openai / qwen; the rest are fallbacks
-    TTS_GEMINI_MODEL = "gemini-2.5-flash-preview-tts,gemini-3.8-flash-lite-tts"  # tried in order (lite: weaker Ukrainian, small free quota)
+    TTS_GEMINI_MODEL = "gemini-3.8-flash-lite-tts,gemini-2.5-flash-preview-tts"  # tried in order (lite: ~3 s; 2.5: better Ukrainian but 30-60 s)
+    TTS_GEMINI_TIMEOUT = 25           # seconds one Gemini speech model may take before the next engine is tried
     TTS_GEMINI_VOICE = ""             # fixed Gemini voice; empty = the persona picks one for its character
     TTS_QWEN_SPACE = "https://qwen-qwen3-tts.hf.space"  # Qwen3-TTS public Space (no key; no Ukrainian)
     TTS_QWEN_SPEAKER = "Ryan"         # Aiden Dylan Eric Ryan Uncle_fu (male), Ono_anna Serena Sohee Vivian (female)

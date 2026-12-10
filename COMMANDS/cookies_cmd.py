@@ -948,7 +948,13 @@ def _download_content(url: str, timeout: int = 30, user_id: int | None = None, a
     """Download binary content, using the user's proxy when needed."""
     if not url:
         return False, None, None, "empty-url"
-    
+    if not str(url).lower().startswith(("http://", "https://")) and os.path.isfile(url):
+        try:  # a cookie file on disk (e.g. INSTAGRAM_COOKIE_URL=cookies/instagram.txt)
+            with open(url, "rb") as f:
+                return True, 200, f.read(), None
+        except OSError as e:
+            return False, None, None, str(e)
+
     sess = Session()
     sess.trust_env = False
     proxy_reason = None

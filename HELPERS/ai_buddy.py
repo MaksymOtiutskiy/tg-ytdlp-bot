@@ -623,6 +623,30 @@ def _typing_pause(text, quiet=False):
         time.sleep(min(8.0, len(text) / cps) * random.uniform(0.6, 1.0))
 
 
+def _answered(chat_id, message_id, mark=False) -> bool:
+    """Messages already answered, shared through MongoDB: after a hand-over (home <-> cloud) the other
+    instance gets the same messages again and must not answer them a second time."""
+    if not message_id or chat_id is None:
+        return False
+    from HELPERS import state_store
+    key = f"ai_answered:{chat_id}"
+    with _lock:
+        local = _answered_ids.setdefault(chat_id, deque(maxlen=100))
+        if message_id in local and not mark:
+            return True
+    done = state_store.kv_get(key, []) if state_store.enabled() else []
+    if not mark:
+        return message_id in (done or [])
+    with _lock:
+        local.append(message_id)
+    if state_store.enabled():
+        state_store.kv_set(key, ([i for i in (done or []) if i != message_id] + [message_id])[-100:])
+    return True
+
+
+_answered_ids = {}
+
+
 def _respond(app, message, task, reply=True, markers_only=False, text_allowed=True, must=False, context="",
              lore_from=()):
     chat_id = message.chat.id
@@ -630,8 +654,14 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if not must and not ai_client.budget_ok():
         logger.info(f"[AI] {chat_id} skipped a remark: token budget")
         return
+    asked_id = getattr(message, "id", None)
+    real = isinstance(asked_id, int) and not markers_only
+    if real and _answered(chat_id, asked_id):
+        logger.info(f"[AI] {chat_id} message {message.id} was answered already")
+        return
     with typing(app, chat_id, thread_id) if not markers_only else _nullcontext():
-        text, actions = _think(chat_id, task, context, lore_from)
+        with ai_client.deep() if must else _nullcontext():  # talked to directly: worth thinking first
+            text, actions = _think(chat_id, task, context, lore_from)
         if not text_allowed:
             text = ""
         _typing_pause(text, quiet=markers_only)
@@ -666,10 +696,14 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if spoken and not markers_only:
         # the text next to a voice marker is the caption of the act, not a second message
         actions = [a for a in actions if a[0] not in ("voice", "circle")]
+        from HELPERS.voice_out import split_mood
         for name, arg in spoken:
             said = arg or text
-            if said and _say(app, message, name, said, reply):
-                if said == text:
+            if said and _say(app, message, name, said, reply) and text:
+                # the same words were just spoken: do not send them again as text (a transcript)
+                spoken_words = set(re.findall(r"\w+", split_mood(said)[1].lower()))
+                text_words = set(re.findall(r"\w+", text.lower()))
+                if not text_words or len(text_words & spoken_words) >= len(text_words) / 2:
                     text = ""
     if text and not markers_only:
         _open_conversation(chat_id)
@@ -684,7 +718,10 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if (empty_meme or promised) and not has_media and _memes_on(chat_id):
         actions += _media_for(chat_id, text or asked_text)
     _run_actions(app, message, actions)
-    return bool(text or spoken or actions)
+    sent = bool(text or spoken or actions)
+    if sent and real:
+        _answered(chat_id, asked_id, mark=True)
+    return sent
 
 
 def _retarget(message, chat_id):
@@ -1393,6 +1430,8 @@ def observe_group_message(app, message, text=None, source="text"):
     downloader: it is remembered for context and the bot answers when addressed or in a conversation.
     """
     chat_id = getattr(message.chat, "id", None)
+    if getattr(getattr(message, "from_user", None), "is_self", False):
+        return  # its own message coming back after a reconnect: already noted as its own when sent
     text = (text if text is not None else (getattr(message, "text", None) or getattr(message, "caption", None) or "")).strip()
     if not text or not _allowed_chat(chat_id):
         return
@@ -1858,7 +1897,7 @@ def _link_metadata(url: str, folder: str = None) -> dict:
         import yt_dlp
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 20,
                 "extract_flat": "in_playlist", "noplaylist": True}
-        cookie = _link_cookiefile()
+        cookie = _link_cookiefile(url)
         if cookie:
             opts["cookiefile"] = cookie
         if folder:
@@ -1904,25 +1943,36 @@ def _link_metadata(url: str, folder: str = None) -> dict:
 _cookie_copy = {}
 
 
-def _link_cookiefile():
-    """Cookies for watching links: AI_LINK_COOKIES (a file path or an http(s) URL of a Netscape cookie file,
-    best from a spare account), else the bot's default cookie file. Some posts (age or region limited)
-    are shown only to a logged-in account."""
-    src = str(_cfg("AI_LINK_COOKIES", "") or "").strip()
+_COOKIE_SERVICES = (("instagram", ("instagram.com", "instagr.am")), ("tiktok", ("tiktok.com",)),
+                    ("twitter", ("twitter.com", "x.com")), ("facebook", ("facebook.com", "fb.com", "fb.watch")),
+                    ("vk", ("vk.com", "vkvideo.ru")), ("youtube", ("youtube.com", "youtu.be")))
+
+
+def _link_cookiefile(url=""):
+    """The same cookies downloads use: <SITE>_COOKIE_URL (an http(s) URL or a file path of a Netscape
+    cookie file, best from a spare account), else the bot's default cookie file. Some posts (age or
+    region limited) are shown only to a logged-in account."""
+    host = (re.findall(r"https?://([^/\s]+)", url or "") or [""])[0].lower()
+    src = ""
+    for service, domains in _COOKIE_SERVICES:
+        if any(host == d or host.endswith("." + d) for d in domains):
+            src = str(getattr(Config, f"{service.upper()}_COOKIE_URL", "") or "").strip()
+            break
     if src.lower().startswith(("http://", "https://")):
         path, at = _cookie_copy.get(src, ("", 0))
-        if not path or time.time() - at > 3600:
+        if time.time() - at > 3600:  # fetched (or failed) at most once an hour
+            _cookie_copy[src] = (path, time.time())
             try:
                 import tempfile
                 import requests
-                r = requests.get(src, timeout=15)
+                r = requests.get(src, timeout=10)
                 if r.ok and len(r.content) > 100:
-                    path = path or os.path.join(tempfile.gettempdir(), "ai_link_cookies.txt")
+                    path = path or os.path.join(tempfile.gettempdir(), f"ai_cookies_{len(_cookie_copy)}.txt")
                     with open(path, "wb") as f:
                         f.write(r.content)
                     _cookie_copy[src] = (path, time.time())
             except Exception as e:
-                logger.info(f"[AI] link cookies not fetched: {e}")
+                logger.info(f"[AI] cookies for {src.split('/')[2] if '//' in src else src} not fetched: {str(e)[:120]}")
         src = path
     for cookie in (src, getattr(Config, "COOKIE_FILE_PATH", "")):
         if cookie and os.path.isfile(cookie) and os.path.getsize(cookie) > 1000:

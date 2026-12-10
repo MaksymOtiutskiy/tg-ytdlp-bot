@@ -22,14 +22,11 @@ yt-dlp[default,curl-cffi]
 # Gallery-dl для скачивания картинок
 gallery-dl
 
-# AI buddy in groups: OpenAI-compatible APIs (NVIDIA, OpenRouter, ...) and Claude
-openai>=1.60,<4
-anthropic>=2.17,<3
+# AI client libraries (openai / anthropic) and the agent's WebAssembly runtime (wasmtime) are installed on
+# first use, only the ones your setup needs: see HELPERS/lazy_pip.py and requirements-optional.txt
 # Persistent state in MongoDB (settings, video cache, AI sticker pools)
 pymongo[srv]>=4.6,<5
 # Persona in Google Docs via a service account
 google-auth>=2.20,<3
-# Python sandbox for the AI agent (WebAssembly runtime)
-wasmtime>=51,<52
 # Voice replies of the AI persona (text to speech, no key)
 edge-tts>=7

@@ -54,11 +54,15 @@ def stt_enabled() -> bool:
 
 @functools.lru_cache(maxsize=1)
 def _client():
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("openai")
     from openai import OpenAI
     return OpenAI(base_url=_stt_base_url(), api_key=_stt_key() or "none", timeout=120.0, max_retries=2)
 
 
 def transcribe(path: str) -> str:
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("openai")
     import openai
     kwargs = {}
     if _cfg("STT_LANGUAGE"):

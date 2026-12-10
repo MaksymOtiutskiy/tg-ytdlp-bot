@@ -1,0 +1,7 @@
+# Installed by the bot on first use (HELPERS/lazy_pip.py). Install them yourself with
+#   pip install -r requirements-optional.txt
+# when AUTO_INSTALL=0 or the machine cannot reach PyPI at runtime.
+openai>=1.60,<4        # OpenAI-compatible providers: Groq, OpenRouter, NVIDIA, Gemini, Ollama, OpenAI
+anthropic>=2.17,<3     # only with AI_PROVIDER=anthropic
+wasmtime>=51,<52       # the agent's Python sandbox (WebAssembly), when Docker is not used
+# firebase-admin       # only for Firebase with a service account (USE_FIREBASE)

@@ -45,8 +45,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Python sandbox for the AI agent (CPython for WebAssembly, pinned and checksummed; not kept in git)
-RUN python -m HELPERS.agent_sandbox || echo "agent sandbox runtime skipped"
+# The AI agent's sandbox runtime and the AI client libraries are fetched on first use (HELPERS/lazy_pip.py)
 
 # Copy and make the entrypoint executable
 COPY docker-entrypoint.sh /usr/local/bin/
