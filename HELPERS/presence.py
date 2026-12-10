@@ -21,7 +21,8 @@ _TEXTS = {
     "en": ("Online", "Resting"),
 }
 _MARKS = ("🟢", "🟡", "😴", "🔴")
-_PREFIX = re.compile(r"^\s*(?:" + "|".join(_MARKS) + r")[^·|\n]*[·|]\s*")
+# a status written before: the mark and its words, up to the separator or the end (also several in a row)
+_PREFIX = re.compile(r"^(?:\s*(?:" + "|".join(_MARKS) + r")[^·|\n]*(?:[·|]|$)\s*)+")
 
 
 def enabled() -> bool:

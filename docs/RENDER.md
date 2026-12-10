@@ -43,6 +43,7 @@ Minimal set for Render with the AI buddy: `API_ID`, `API_HASH`, `BOT_TOKEN`, `BO
 | `CATCHUP_DEFAULT`, `CATCHUP_MAX` | no | `/catchup` window: default `20`, maximum `200` messages |
 | `KEEPALIVE`, `KEEPALIVE_URL`, `KEEPALIVE_INTERVAL` | no | keep-alive ping; URL defaults to `RENDER_EXTERNAL_URL`, interval `300` s; `KEEPALIVE=0` disables |
 | `DASHBOARD_ENABLED` | no | `1` to also run the web dashboard in light mode (uses ~100 MB more RAM) |
+| `NSFW_AI` | no | `auto` (default): a downloaded video is blurred (spoiler) when the platform marked it adult (age limit 18, Reddit over 18, X sensitive media) or when the vision model sees nudity in its frames; the frame check runs when pictures have their own key (`GEMINI_API_KEY`), adds about 3 s per video; `on` forces it, `off` keeps only the platform marks and the word lists. `/nsfw` in a chat turns the blur off there |
 | `BOT_STATUS` | no | `on` (default): the bot's profile description starts with 🟢 online (🟡 when the standby took over) and 😴 resting after a clean stop; `BOT_STATUS_ONLINE` / `BOT_STATUS_RESTING` change the words |
 | `AUTO_INSTALL` | no | `1` (default): the AI client library of your provider and the agent's sandbox runtime are installed on first use; `0` = install `requirements-optional.txt` yourself |
 | `CFG_<NAME>` | no | override any `Config` attribute with a Python literal, e.g. `CFG_MAX_PLAYLIST_COUNT=20` |

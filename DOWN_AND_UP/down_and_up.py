@@ -2539,6 +2539,15 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                     logger.warning("Failed to create default thumbnail, continuing without thumbnail")
                     thumb_dir = None
 
+            # Blur by what is in the video: the platform's adult mark or nudity seen in the frames
+            try:
+                if "#nsfw" not in (tags_text_final or "").lower():
+                    from HELPERS import nsfw_ai
+                    if nsfw_ai.check(user_vid_path, info_dict, url):
+                        tags_text_final = ((tags_text_final or "") + " #nsfw").strip()
+            except Exception as _nsfw_e:
+                logger.info(f"[NSFW] check skipped: {_nsfw_e}")
+
             video_size_in_bytes = os.path.getsize(user_vid_path)
             video_size = humanbytes(int(video_size_in_bytes))
             max_size = get_user_split_size(user_id)  # 1.95 GB - close to Telegram's 2GB limit with 50MB safety margin

@@ -379,6 +379,9 @@ LEARN_PROFILES_HINT = ("\nYour impressions of the people here, to talk with each
                        "never quote or mention them; the current conversation wins over them):\n{lines}\n")
 LEARN_PROFILE_LINE = "- {name}: {profile}"
 LEARN_PROFILE_HERE = "{general}; in this chat: {here}"
+NSFW_CHECK = ("Is there nudity or sexual content in any frame of this picture: exposed genitals, exposed female "
+              "nipples, or a sex act? Swimwear, underwear and kissing are not. Answer only yes or no.")
+
 SEE_VIDEO_FRAMES = ("This picture is a contact sheet of a video{caption}: frames in time order (left to right, top to "
                     "bottom), each marked with its time. In at most 40 words: what happens in the video, how it develops "
                     "and ends; copy any text on screen word for word. No intro.")

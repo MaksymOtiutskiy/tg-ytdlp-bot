@@ -135,8 +135,9 @@ EFFECTS = {
               "acrusher=bits=6:mode=log:mix=0.18,volume=2.2", "radio"),
     "phone": ("highpass=f=300,lowpass=f=3400,acompressor=threshold=-20dB:ratio=4,acrusher=bits=10:mix=0.1", None),
     # megaphone: a horn's honky midrange, driven into hard clipping, with a short metallic ring
-    "megaphone": ("highpass=f=800,lowpass=f=3600,equalizer=f=1700:t=q:w=1.2:g=12,volume=10,"
-                  "asoftclip=type=hard:threshold=0.5,aecho=0.9:0.5:9|17:0.35|0.2,highpass=f=700", None),
+    "megaphone": ("highpass=f=600,lowpass=f=4500,equalizer=f=1700:t=q:w=1.2:g=10,volume=6,"
+                  "asoftclip=type=hard:threshold=0.6,aecho=0.9:0.5:9|17:0.35|0.2,"
+                  "aecho=1.0:0.8:140|290:0.2|0.08,highpass=f=500", None),  # + a faint slap back, like outdoors
     "robot": ("afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75", None),
     # echo: quieter, softer repeats that fade, so the voice itself stays on top
     "echo": ("aecho=1.0:0.9:220|440|660:0.22|0.11|0.05,lowpass=f=7000", None),

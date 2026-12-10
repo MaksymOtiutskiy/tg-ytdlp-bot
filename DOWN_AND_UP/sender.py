@@ -99,6 +99,12 @@ def send_videos(
             is_spoiler = bool(re.search(r"(?i)(?:^|\s)#nsfw(?:\s|$)", tags_text or ""))
         except Exception:
             is_spoiler = False
+        # Blur (spoiler) for #nsfw sent as a normal video, e.g. in groups, unless the chat turned blur off (/nsfw)
+        try:
+            from COMMANDS.nsfw_cmd import is_nsfw_blur_enabled
+            _blur_free = bool(is_spoiler) and is_nsfw_blur_enabled(user_id)
+        except Exception:
+            _blur_free = bool(is_spoiler)
         # Flag: whether it was sent as paid media
         was_paid = False
         # Form HTML caption: title outside the quote, timecodes outside the quote, description in the quote, tags and link outside the quote
@@ -343,7 +349,7 @@ def send_videos(
                 height=int(v_h2) if v_h2 else height,
                 supports_streaming=True,
                 thumb=local_thumb_free,
-                has_spoiler=False,
+                has_spoiler=_blur_free,
                 progress=progress_bar,
                 progress_args=(
                     user_id,
