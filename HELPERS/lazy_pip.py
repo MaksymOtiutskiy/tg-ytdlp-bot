@@ -3,7 +3,8 @@ Optional libraries installed on first use instead of shipping them with every in
 
 Only what the chosen setup needs ends up on disk: the OpenAI client for OpenAI-compatible providers
 (Groq, OpenRouter, NVIDIA, Gemini...), the Anthropic client only with AI_PROVIDER=anthropic, the
-WebAssembly runtime only when the agent runs code. Turn it off with AUTO_INSTALL=0 (then install them
+WebAssembly runtime only when the agent runs code, the voice library when the persona speaks, the
+Google login library only for a persona in Google Docs with a service account. Turn it off with AUTO_INSTALL=0 (then install them
 yourself: see requirements-optional.txt).
 """
 import importlib
@@ -20,6 +21,8 @@ PACKAGES = {
     "openai": "openai>=1.60,<4",
     "anthropic": "anthropic>=2.17,<3",
     "wasmtime": "wasmtime>=51,<52",
+    "edge_tts": "edge-tts>=7",            # voice replies without a key
+    "google.auth": "google-auth>=2.20,<3",  # persona in Google Docs via a service account
 }
 
 _lock = threading.Lock()
@@ -31,7 +34,10 @@ def enabled() -> bool:
 
 
 def present(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):  # "google.auth" without the "google" package at all
+        return False
 
 
 def need(name: str) -> bool:

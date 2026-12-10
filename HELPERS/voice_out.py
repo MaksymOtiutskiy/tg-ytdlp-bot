@@ -66,11 +66,15 @@ def _ffmpeg():
 
 
 def _edge_available() -> bool:
-    try:
-        import edge_tts  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    from HELPERS import lazy_pip
+    return lazy_pip.present("edge_tts") or lazy_pip.enabled()  # installed on the first voice reply
+
+
+def _edge_import():
+    from HELPERS.lazy_pip import need
+    need("edge_tts")
+    import edge_tts
+    return edge_tts
 
 
 def _api_available() -> bool:
@@ -396,7 +400,7 @@ def _persona_voice(language: str) -> dict:
     choice = {}
     try:
         import json
-        import edge_tts
+        edge_tts = _edge_import()
         from HELPERS import ai_client, persona_store
         from HELPERS import ai_prompts as P
         voices = asyncio.run(edge_tts.list_voices())
@@ -440,7 +444,7 @@ def _edge_voice(text: str, voice: str = "") -> str:
 
 
 def _speak_edge(text, out_path, voice="", mood=""):
-    import edge_tts
+    edge_tts = _edge_import()
     text = plain(text)
     name, rate, pitch = _edge_settings(text, voice)
     for pattern, (dr, dp) in _MOOD_SHIFT:

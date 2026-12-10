@@ -22,7 +22,4 @@ gallery-dl
 # first use, only the ones your setup needs: see HELPERS/lazy_pip.py and requirements-optional.txt
 # Persistent state in MongoDB (settings, video cache, AI sticker pools)
 pymongo[srv]>=4.6,<5
-# Persona in Google Docs via a service account
-google-auth>=2.20,<3
-# Voice replies of the AI persona (text to speech, no key)
-edge-tts>=7
+# Voice replies (edge-tts) and the Google Docs persona login (google-auth) are installed on first use too

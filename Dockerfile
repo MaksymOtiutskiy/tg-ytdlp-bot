@@ -38,11 +38,13 @@ WORKDIR /app
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-# The OpenAI-compatible client is what almost every AI setup uses (Groq, OpenRouter, NVIDIA, Gemini...):
-# baked into the image, so a restart of a cloud instance does not download it again. The rest of
-# requirements-optional.txt (anthropic, wasmtime) is installed on first use.
-ARG PREINSTALL="openai>=1.60,<4"
-RUN if [ -n "$PREINSTALL" ]; then pip install --no-cache-dir "$PREINSTALL"; fi
+# The OpenAI-compatible client (almost every AI setup: Groq, OpenRouter, NVIDIA, Gemini...) and the small
+# voice library are baked into the image, so a restart of a cloud instance does not download them again.
+# The rest of requirements-optional.txt (anthropic, wasmtime, google-auth) is installed on first use.
+# Space-separated list; empty = install everything on first use.
+ARG PREINSTALL="openai>=1.60,<4 edge-tts>=7"
+# unquoted on purpose: split into separate requirements (expansion never turns "<" into a redirection)
+RUN if [ -n "$PREINSTALL" ]; then pip install --no-cache-dir $PREINSTALL; fi
 
 COPY . .
 

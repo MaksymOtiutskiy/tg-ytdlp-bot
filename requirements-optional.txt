@@ -4,4 +4,6 @@
 openai>=1.60,<4        # OpenAI-compatible providers: Groq, OpenRouter, NVIDIA, Gemini, Ollama, OpenAI
 anthropic>=2.17,<3     # only with AI_PROVIDER=anthropic
 wasmtime>=51,<52       # the agent's Python sandbox (WebAssembly), when Docker is not used
+edge-tts>=7            # voice replies of the persona (no key needed)
+google-auth>=2.20,<3   # persona in a Google Doc with a service account (read and write)
 # firebase-admin       # only for Firebase with a service account (USE_FIREBASE)

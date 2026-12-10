@@ -554,7 +554,10 @@ if __name__ == "__main__":
     try:  # the AI client library of the chosen provider, installed now instead of at the first message
         from HELPERS import ai_client, lazy_pip
         if ai_client.configured():
-            lazy_pip.prefetch("anthropic" if ai_client.provider() == "anthropic" else "openai")
+            from HELPERS import persona_store, voice_out
+            lazy_pip.prefetch("anthropic" if ai_client.provider() == "anthropic" else "openai",
+                              "edge_tts" if voice_out.enabled() else None,
+                              "google.auth" if persona_store._doc_id() and persona_store._service_account_info() else None)
     except Exception as e:
         print(f"⚠️ AI library check failed: {e}")
 

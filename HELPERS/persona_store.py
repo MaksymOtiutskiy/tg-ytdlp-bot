@@ -79,6 +79,10 @@ def _session():
     info = _service_account_info()
     if not info:
         return None
+    from HELPERS.lazy_pip import need
+    if not need("google.auth"):
+        logger.warning("[PERSONA] google-auth is missing: pip install google-auth (service account access)")
+        return None
     from google.oauth2 import service_account
     from google.auth.transport.requests import AuthorizedSession
     creds = service_account.Credentials.from_service_account_info(info, scopes=[_DOC_SCOPE])
