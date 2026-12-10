@@ -122,6 +122,13 @@ LINK_COMMENT = ("{author} posted a link from {site}. You do not download from th
                 "style or just a [[react emoji]]; otherwise answer -")
 LINK_NO_META = "nothing (the site does not tell), judge from the chat and the link itself"
 LINK_WATCHED = " You looked at the linked video; what is known about it: {meta}"
+LINK_SEEN = ("{author} posted a video from {site} and you just watched it (the frames and speech below, it opened fine: "
+             "no access or cookie problem). You do not download from that site here; do not mention downloading. "
+             "What you saw: {meta}\n"
+             "React like a friend who just watched it: one short line in the chat's style about what happens in it "
+             "(a joke, a quote from it, your take), optionally with a [[react emoji]]. Do not answer - this time.")
+WATCHED_NOTE = "(you watched it: {seen})"
+MEDIA_NOT_SENT = "(your GIF/meme did not go through: nothing was sent, do not say you sent it)"
 
 HISTORY = "Latest messages in the chat:\n{transcript}\n\n{task}"
 ADDRESSED = ("{author} is talking to you (latest message above). Answer in the chat's style; do not answer - "

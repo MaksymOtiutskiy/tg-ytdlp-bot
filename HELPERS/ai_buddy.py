@@ -425,9 +425,37 @@ def _label(label, desc):
     return f"{label[:-1]}: {desc}]" if desc and label.endswith("]") else label
 
 
-def _send_gif(app, chat_id, reply_to=None, thread_id=None, query=None):
-    """GIF from the internet for a query (GIPHY), otherwise one people sent in the chat."""
+def _best_known_gif(chat_ids, query):
+    """A GIF people sent in these chats whose description fits the query well (most of its words)."""
+    words = {w for w in re.findall(r"\w{3,}", (query or "").lower())}
+    if not words:
+        return None
+    best, best_score = None, 0
+    for cid in chat_ids:
+        _load_pools(cid)
+        with _lock:
+            pool = list(_gifs.get(cid, []))
+        for fid in reversed(pool):  # newest first: "the GIF he just sent"
+            desc = (_pool_desc.get(fid) or "").lower()
+            score = sum(w in desc for w in words)
+            if score > best_score:
+                best, best_score = fid, score
+    return best if best_score >= max(2, len(words) // 2) else None
+
+
+def _send_gif(app, chat_id, reply_to=None, thread_id=None, query=None, groups=()):
+    """GIF from the internet for a query (GIPHY), otherwise one people sent in the chat. In a private
+    chat a GIF from the person's groups that fits the query comes first (they ask for one they saw)."""
     from HELPERS import media_search
+    known = _best_known_gif([chat_id, *groups], query) if groups else None
+    if known:
+        try:
+            app.send_animation(chat_id, known, **_reply_kwargs(reply_to, thread_id))
+            _mark_replied(chat_id)
+            _remember(chat_id, _persona_name() or P.YOU, _label(P.GIF, _pool_desc.get(known) or query), own=True)
+            return True
+        except Exception as e:
+            logger.warning(f"[AI] Failed to send a GIF from the group: {e}")
     url = media_search.search_gif(query) if query else None
     if url:
         try:
@@ -705,9 +733,6 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
                 text_words = set(re.findall(r"\w+", text.lower()))
                 if not text_words or len(text_words & spoken_words) >= len(text_words) / 2:
                     text = ""
-    if text and not markers_only:
-        _open_conversation(chat_id)
-        _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id, quote=quote)
     asked_text = getattr(message, "text", None) or getattr(message, "caption", None) or ""
     asked = _PROMISE_RE.search(asked_text)
     # "[[meme]]" without a template is useless: replace it with a real meme or GIF
@@ -717,7 +742,23 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     promised = bool(text) and not markers_only and (_PROMISE_RE.search(text) or (asked and _HANDOVER_RE.search(text)))
     if (empty_meme or promised) and not has_media and _memes_on(chat_id):
         actions += _media_for(chat_id, text or asked_text)
-    _run_actions(app, message, actions)
+    failed = []
+    if promised:
+        # "here you go": send the thing first, and do not say it if nothing could be sent
+        media = [a for a in actions if a[0] in ("gif", "meme", "sticker")]
+        actions = [a for a in actions if a[0] not in ("gif", "meme", "sticker")]
+        failed = _run_actions(app, message, media)
+        if media and len(failed) == len(media):
+            logger.info(f"[AI] {chat_id} nothing to hand over, dropped: {text[:120]}")
+            _remember(chat_id, _persona_name() or P.YOU, P.MEDIA_NOT_SENT, own=True)
+            text = ""
+            actions.append(("react", "🤷"))
+    if text and not markers_only:
+        _open_conversation(chat_id)
+        _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id, quote=quote)
+    failed += _run_actions(app, message, actions)
+    if failed and not promised:
+        _remember(chat_id, _persona_name() or P.YOU, P.MEDIA_NOT_SENT, own=True)
     sent = bool(text or spoken or actions)
     if sent and real:
         _answered(chat_id, asked_id, mark=True)
@@ -903,8 +944,10 @@ def _send_poll(app, chat_id, arg, thread_id=None):
 
 
 def _run_actions(app, message, actions):
+    """Do what the model asked; returns the media markers that could not be sent."""
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
+    failed = []
     if not _memes_on(chat_id):
         actions = [a for a in actions if a[0] not in ("react", "sticker", "gif", "meme")]
     for name, arg in actions:
@@ -914,14 +957,18 @@ def _run_actions(app, message, actions):
             elif name == "sticker":
                 _send_sticker(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
             elif name == "gif":
-                sent = _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id, query=arg)
+                groups = _shared_groups(app, getattr(getattr(message, "from_user", None), "id", None)) \
+                    if chat_id > 0 else ()
+                sent = _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id, query=arg, groups=groups)
                 logger.info(f"[AI] {chat_id} gif '{arg}' sent={sent}")
+                if not sent:
+                    failed.append(name)
             elif name == "meme":
                 sent = _send_meme(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
                 logger.info(f"[AI] {chat_id} meme '{arg}' sent={sent}")
-                if not sent:  # bad template or text: a GIF on the same topic instead
-                    _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id,
-                              query=(arg or "meme").split("|")[0].strip() or "meme")
+                if not sent and not _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id,
+                                              query=(arg or "meme").split("|")[0].strip() or "meme"):
+                    failed.append(name)  # bad template or text, and no GIF on the same topic either
             elif name == "pause":
                 from HELPERS.group_helpers import pause_group
                 minutes = re.sub(r"\D", "", arg or "")
@@ -991,6 +1038,9 @@ def _run_actions(app, message, actions):
                 logger.info(f"[AI] {chat_id} agent {arg[:100]!r} started={started}")
         except Exception as e:
             logger.warning(f"[AI] Action {name} failed: {e}")
+            if name in ("gif", "meme", "sticker"):
+                failed.append(name)
+    return failed
 
 
 # ---------------------------------------------------------------------------
@@ -2044,18 +2094,43 @@ def _link_to_watch(chat_id, message, link):
 def _watch_and_respond(app, message, task, url):
     with typing(app, message.chat.id, getattr(message, "message_thread_id", None)):
         meta = _watch(url)
+    if meta.get("frames") or meta.get("speech"):
+        _note_watched(message.chat.id, message.id, meta)
     if meta:
         task += P.LINK_WATCHED.format(meta=json.dumps(meta, ensure_ascii=False)[:2500])
     _respond(app, message, task, True, False, True, True)
+
+
+def _note_watched(chat_id, message_id, meta):
+    """Keep in the history what the linked video shows, so later talk about it ("look what I sent")
+    knows the persona has seen it."""
+    seen = " / ".join(str(meta.get(k))[:220] for k in ("title", "frames", "speech") if meta.get(k))
+    if not seen:
+        return
+    note = P.WATCHED_NOTE.format(seen=seen)
+    with _lock:
+        for item in reversed(_hist(chat_id)):
+            if item.get("id") == message_id:
+                if note not in item["text"]:
+                    item["text"] = (item["text"][:180] + " " + note)[:500]
+                break
+        else:
+            return
+        items = list(_hist(chat_id))
+    ai_memory.save_history(chat_id, items)
 
 
 def _link_comment_job(app, message, url):
     chat_id = message.chat.id
     meta = _watch(url)
     site = re.sub(r"^www\.", "", (re.findall(r"https?://([^/\s]+)", url) or [""])[0])
-    task = P.LINK_COMMENT.format(author=_author(message), site=site,
-                                 meta=json.dumps(meta, ensure_ascii=False)[:2500] if meta else P.LINK_NO_META)
-    if _respond(app, message, task, True):
+    seen = bool(meta.get("frames") or meta.get("speech"))
+    task = (P.LINK_SEEN if seen else P.LINK_COMMENT).format(
+        author=_author(message), site=site, meta=json.dumps(meta, ensure_ascii=False)[:2500] if meta else P.LINK_NO_META)
+    if seen:
+        _note_watched(chat_id, message.id, meta)
+    # a video it really watched gets a word (thinking first) or at least a reaction
+    if _respond(app, message, task, True, must=seen):
         _link_misses.pop(chat_id, None)
     else:
         _link_misses[chat_id] = _link_misses.get(chat_id, 0) + 1

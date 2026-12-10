@@ -187,6 +187,8 @@ there is no default provider. In allowed groups it:
 | `AI_HYPE_REPLIES` | `2`: same when this many messages answer the link (0 = off) |
 | `AI_HYPE_REACTIONS` | `2`: same when the link gets this many reactions (the bot must be a group admin to see them; 0 = off) |
 | `AI_REASONING_ADDRESSED` | `default`: when someone talks to the bot directly the model thinks first (short thinking on Groq's qwen, about 150-400 tokens more), so it gets hints and references; `off` = never |
+| `AI_DEEP_MODEL` | optional stronger model for direct questions and videos the bot watched, e.g. `nvidia/nemotron-3-ultra-550b-a55b` on NVIDIA's free tier (6-15 s, gets hints and references much better); chat chatter stays on the fast main model, and if the deep one fails or takes longer than `AI_DEEP_TIMEOUT` (60 s) the main model answers |
+| `AI_DEEP_API_KEY` / `NVIDIA_API_KEY` | key for the deep model (free at build.nvidia.com); `AI_DEEP_BASE_URL` for another OpenAI-compatible provider |
 | `INSTAGRAM_COOKIE_URL`, `TIKTOK_COOKIE_URL`, `TWITTER_COOKIE_URL`, `FACEBOOK_COOKIE_URL`, `VK_COOKIE_URL`, `YOUTUBE_COOKIE_URL` | cookies per site, an http(s) URL or a file path (Netscape format, best from a spare account), used for downloads and when the AI watches a link: age- or region-limited posts are shown only to a logged-in account. Keep the files in the git-ignored `cookies/` folder |
 | `AI_VIDEO_MAX_MB` | `100`: a video someone sent is looked at in full up to this size, otherwise by its thumbnail |
 | `AI_STALE_SECONDS` | `180`: messages missed while the bot was down are remembered but not answered |

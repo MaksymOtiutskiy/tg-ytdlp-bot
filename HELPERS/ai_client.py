@@ -11,6 +11,10 @@ Nothing is chosen by default - the owner sets:
   AI_REASONING  optional reasoning effort for OpenAI-compatible APIs ("none" turns thinking off on Groq
                 qwen3, which saves most of the token budget); "none" by default for qwen on Groq
   AI_TPM        tokens per minute the provider allows (0 = unknown); spontaneous remarks wait for budget
+  AI_DEEP_MODEL optional stronger (slower) OpenAI-compatible model for moments that deserve thought: someone
+                talks to the bot directly, a video it watched. AI_DEEP_BASE_URL (default NVIDIA's free
+                https://integrate.api.nvidia.com/v1), AI_DEEP_API_KEY (or NVIDIA_API_KEY), AI_DEEP_TIMEOUT
+                seconds (60). When it fails or is late, the main model answers.
 """
 
 import functools
@@ -75,6 +79,24 @@ def _openai():
     if _cfg("AI_BASE_URL"):
         kwargs["base_url"] = _cfg("AI_BASE_URL")
     return OpenAI(**kwargs)
+
+
+def _deep_settings():
+    name = _cfg("AI_DEEP_MODEL")
+    if not name:
+        return None
+    base = _cfg("AI_DEEP_BASE_URL", "https://integrate.api.nvidia.com/v1")
+    key = _cfg("AI_DEEP_API_KEY") or _cfg("NVIDIA_API_KEY")
+    return (name, base, key) if key else None
+
+
+@functools.lru_cache(maxsize=1)
+def _deep_client():
+    from HELPERS.lazy_pip import need as _need_lib
+    _need_lib("openai")
+    from openai import OpenAI
+    _, base, key = _deep_settings()
+    return OpenAI(api_key=key, base_url=base, timeout=float(_cfg("AI_DEEP_TIMEOUT", 60) or 60), max_retries=0)
 
 
 @functools.lru_cache(maxsize=1)
@@ -163,6 +185,17 @@ def complete(system: str, messages: list, max_tokens: int = None) -> str:
     max_tokens = int(max_tokens or _cfg("AI_MAX_TOKENS", 2000) or 2000)
     if _deep.get():  # thinking comes out of the same token limit as the answer
         max_tokens = max(max_tokens, int(_cfg("AI_DEEP_MAX_TOKENS", 2500) or 2500))
+    if _deep.get() and _deep_settings():
+        name = _deep_settings()[0]
+        started = time.time()
+        try:
+            text = _strip_thinking(_complete_openai(system, messages, max_tokens, name, client=_deep_client()))
+            if text:
+                logger.info(f"[AI] deep answer from {name} in {time.time() - started:.1f}s")
+                return text
+            logger.info(f"[AI] {name} gave nothing in {time.time() - started:.1f}s, the main model answers")
+        except Exception as e:
+            logger.warning(f"[AI] {name} failed in {time.time() - started:.1f}s ({str(e)[:120]}), the main model answers")
     models = [model()] + [m for m in [_cfg("AI_FALLBACK_MODEL")] if m and m != model()]
     for name in models:
         try:
@@ -196,11 +229,13 @@ def _reasoning(name):
     return value
 
 
-def _complete_openai(system, messages, max_tokens, name=None) -> str:
+def _complete_openai(system, messages, max_tokens, name=None, client=None) -> str:
     from HELPERS.lazy_pip import need as _need_lib
     _need_lib("openai")
     import openai
     name = name or model()
+    own = client is None  # the main provider: its tokens count against AI_TPM
+    client = client or _openai()
     kwargs = {}
     extra = _cfg("AI_EXTRA_BODY")
     if extra:
@@ -208,11 +243,11 @@ def _complete_openai(system, messages, max_tokens, name=None) -> str:
             kwargs["extra_body"] = json.loads(extra) if isinstance(extra, str) else extra
         except ValueError:
             logger.warning("[AI] AI_EXTRA_BODY is not valid JSON, ignored")
-    effort = _reasoning(name)
+    effort = _reasoning(name) if own else None
     if effort and "reasoning_effort" not in (kwargs.get("extra_body") or {}):
         kwargs["reasoning_effort"] = effort
     try:
-        response = _openai().chat.completions.create(
+        response = client.chat.completions.create(
             model=name,
             messages=[{"role": "system", "content": system}] + messages,
             max_tokens=max_tokens,
@@ -223,12 +258,14 @@ def _complete_openai(system, messages, max_tokens, name=None) -> str:
         logger.error("[AI] Invalid AI_API_KEY")
         return ""
     except openai.RateLimitError:
+        if not own:
+            return ""
         raise _RateLimited()
     except openai.APIStatusError as e:
         if effort and e.status_code == 400 and "reasoning" in str(e.message).lower():
             logger.info(f"[AI] {name} does not take reasoning_effort, asking without it")
             _no_reasoning.add(name)
-            return _complete_openai(system, messages, max_tokens, name)
+            return _complete_openai(system, messages, max_tokens, name, None if own else client)
         logger.error(f"[AI] API error {e.status_code}: {e.message}")
         return ""
     except openai.APIConnectionError as e:
@@ -236,7 +273,8 @@ def _complete_openai(system, messages, max_tokens, name=None) -> str:
         return ""
     usage = getattr(response, "usage", None)
     if usage is not None:
-        _record(getattr(usage, "total_tokens", 0))
+        if own:
+            _record(getattr(usage, "total_tokens", 0))
         cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
         logger.info(f"[AI] tokens {getattr(usage, 'prompt_tokens', 0)}+{getattr(usage, 'completion_tokens', 0)}"
                     f" (cached {cached}, {name}, {recent_tokens()}/min)")
@@ -369,10 +407,10 @@ def see(prompt: str, jpeg: bytes, max_tokens: int = 120) -> str:
                 _record(getattr(usage, "input_tokens", 0) + getattr(usage, "output_tokens", 0))
             return "".join(b.text for b in response.content if b.type == "text").strip()
         kwargs = {}
-        effort = _reasoning(name)
+        effort = _reasoning(name) if own else None
         if effort:
             kwargs["reasoning_effort"] = effort
-        response = _openai().chat.completions.create(
+        response = client.chat.completions.create(
             model=name, max_tokens=max_tokens, temperature=0.2,
             messages=[{"role": "user", "content": [
                 {"type": "text", "text": prompt},
