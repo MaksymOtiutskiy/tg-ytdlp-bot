@@ -2543,7 +2543,9 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
             try:
                 if "#nsfw" not in (tags_text_final or "").lower():
                     from HELPERS import nsfw_ai
-                    if nsfw_ai.check(user_vid_path, info_dict, url):
+                    from COMMANDS.nsfw_cmd import is_nsfw_blur_enabled
+                    # the frames cost a vision call: look only when a blur would follow (/nsfw on here)
+                    if nsfw_ai.check(user_vid_path, info_dict, url, frames=is_nsfw_blur_enabled(user_id)):
                         tags_text_final = ((tags_text_final or "") + " #nsfw").strip()
             except Exception as _nsfw_e:
                 logger.info(f"[NSFW] check skipped: {_nsfw_e}")

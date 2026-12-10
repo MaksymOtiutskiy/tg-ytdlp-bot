@@ -68,16 +68,20 @@ echo "Starting Telegram bot..."
 python magic.py &
 BOT_PID=$!
 
-# The dashboard's web libraries are not in the base install: fetch them the first time it runs
-python -c "import fastapi, uvicorn, jinja2, multipart" 2>/dev/null || pip install --no-cache-dir -q -r requirements-dashboard.txt
-
-# Start the dashboard in background
-echo "Starting dashboard on port ${DASHBOARD_PORT}..."
-python -m uvicorn web.dashboard_app:app --host 0.0.0.0 --port ${DASHBOARD_PORT} &
-DASHBOARD_PID=$!
-
-echo "Bot and dashboard started"
-echo "Dashboard is available at http://localhost:${DASHBOARD_PORT}"
+# The dashboard's web libraries are not in the base install: fetch them the first time it runs.
+# A failed install must not stop the container (set -e): the bot keeps running without the dashboard.
+DASHBOARD_PID=""
+if python -c "import fastapi, uvicorn, jinja2, multipart" 2>/dev/null \
+    || pip install --no-cache-dir -q -r requirements-dashboard.txt \
+    || { echo "Dashboard libraries could not be installed: running without the dashboard"; false; }; then
+    echo "Starting dashboard on port ${DASHBOARD_PORT}..."
+    python -m uvicorn web.dashboard_app:app --host 0.0.0.0 --port ${DASHBOARD_PORT} &
+    DASHBOARD_PID=$!
+    echo "Bot and dashboard started"
+    echo "Dashboard is available at http://localhost:${DASHBOARD_PORT}"
+else
+    echo "Bot started (no dashboard)"
+fi
 
 # Wait for processes to exit
 wait $BOT_PID $DASHBOARD_PID

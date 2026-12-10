@@ -65,12 +65,13 @@ def frames_nude(path: str, duration: float = 0, key: str = "") -> bool:
     return nude
 
 
-def check(path: str, info: dict = None, url: str = "") -> bool:
-    """True when the video should be blurred."""
+def check(path: str, info: dict = None, url: str = "", frames: bool = True) -> bool:
+    """True when the video should be blurred. The platform mark is free and decides alone; frames=False
+    (no blur would be applied anyway) skips the paid look at the frames."""
     if platform_flag(info or {}):
         logger.info(f"[NSFW] {url[:80]} marked adult by the platform")
         return True
-    if not path or not os.path.isfile(path) or not frames_enabled():
+    if not frames or not path or not os.path.isfile(path) or not frames_enabled():
         return False
     try:
         key = ""

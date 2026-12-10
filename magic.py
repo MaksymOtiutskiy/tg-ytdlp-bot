@@ -576,29 +576,39 @@ if __name__ == "__main__":
         app.stop()
     else:
         # Failover mode (BOT_ROLE=primary|standby): connect to Telegram only while holding the lease
-        while True:
-            state_store.set_writer(False)
-            leader.wait_until_leader()
-            _become_leader_state()
-            app.start()
-            presence.online(app, standby=leader.role() == "standby")
-            start_channel_guard(app)
-            keepalive = _start_updates_keepalive(app)
-            print(f"✅ Running as {leader.role()} leader ({leader.INSTANCE})")
-            # Keep the event loop running (it handles the updates) while the lease is checked in a thread
-            import asyncio
-            app.loop.run_until_complete(asyncio.to_thread(leader.wait_until_lost))
-            keepalive.cancel()
-            state_store.sync()
-            state_store.set_writer(False)
+        # A deliberate stop (Ctrl+C, SIGTERM from the host) shows "resting"; losing the lease to the
+        # standby does not (the standby sets its own status when it connects).
+        try:
+            while True:
+                state_store.set_writer(False)
+                leader.wait_until_leader()
+                _become_leader_state()
+                app.start()
+                presence.online(app, standby=leader.role() == "standby")
+                start_channel_guard(app)
+                keepalive = _start_updates_keepalive(app)
+                print(f"✅ Running as {leader.role()} leader ({leader.INSTANCE})")
+                # Keep the event loop running (it handles the updates) while the lease is checked in a thread
+                import asyncio
+                app.loop.run_until_complete(asyncio.to_thread(leader.wait_until_lost))
+                keepalive.cancel()
+                state_store.sync()
+                state_store.set_writer(False)
+                try:
+                    app.loop.run_until_complete(stop_channel_guard())
+                except Exception:
+                    pass
+                # pyrogram's stop() clears every registered handler; put them back for the next start
+                handlers = [(g, list(hs)) for g, hs in sorted(app.dispatcher.groups.items())]
+                app.stop()
+                for g, hs in handlers:
+                    app.dispatcher.groups[g] = hs
+                leader.release()
+                print("⏸ Handed over, back to standby")
+        except (KeyboardInterrupt, SystemExit):
             try:
-                app.loop.run_until_complete(stop_channel_guard())
-            except Exception:
-                pass
-            # pyrogram's stop() clears every registered handler; put them back for the next start
-            handlers = [(g, list(hs)) for g, hs in sorted(app.dispatcher.groups.items())]
-            app.stop()
-            for g, hs in handlers:
-                app.dispatcher.groups[g] = hs
-            leader.release()
-            print("⏸ Handed over, back to standby")
+                if app.is_connected:
+                    presence.resting(app)
+            except Exception as e:
+                print(f"⚠️ Resting status not set: {e}")
+            raise

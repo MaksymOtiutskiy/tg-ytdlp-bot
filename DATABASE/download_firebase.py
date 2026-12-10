@@ -42,12 +42,15 @@ try:
     import requests
     from requests import Session
     from requests.adapters import HTTPAdapter
-    import firebase_admin
-    from firebase_admin import credentials
 except ImportError:
     requests = None
     Session = None
     HTTPAdapter = None
+
+try:  # optional: the REST download below needs only requests
+    import firebase_admin
+    from firebase_admin import credentials
+except ImportError:
     firebase_admin = None
     credentials = None
 
