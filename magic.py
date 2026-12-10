@@ -54,8 +54,6 @@ from urllib.parse import urlparse, parse_qs, urlunparse, unquote, urlencode
 import traceback
 # removed pyrebase (migrated to firebase_admin)
 import tldextract
-# from moviepy.editor import VideoFileClip
-from moviepy.video.io.ffmpeg_tools import ffmpeg_extract_subclip
 from pyrogram import Client, filters, idle
 from pyrogram import enums
 from pyrogram.enums import ChatMemberStatus
@@ -121,6 +119,21 @@ async def _log_incoming(client, update, users, chats):
         logging.getLogger("HELPERS.logger").info(f"[IN] {type(update).__name__} chat={chat}")
     except Exception:
         pass
+    # reactions in groups: the AI persona counts them on links it kept quiet about
+    try:
+        name = type(update).__name__
+        if name in ("UpdateBotMessageReaction", "UpdateBotMessageReactions"):
+            from pyrogram import utils as _pyro_utils
+            from HELPERS.ai_buddy import observe_reaction
+            chat_id = _pyro_utils.get_peer_id(update.peer)
+            if name == "UpdateBotMessageReaction":
+                actor = _pyro_utils.get_peer_id(update.actor) if update.actor else None
+                observe_reaction(chat_id, update.msg_id, actor, added=bool(update.new_reactions))
+            else:
+                total = sum(getattr(r, "count", 0) for r in (update.reactions or []))
+                observe_reaction(chat_id, update.msg_id, total=total)
+    except Exception as e:
+        logging.getLogger("HELPERS.logger").debug(f"[IN] reaction not handled: {e}")
 
 # DATABASE (without handlers)
 from DATABASE.cache_db import *

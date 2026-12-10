@@ -89,7 +89,7 @@ there is no default provider. In allowed groups it:
 
 - links from sites another bot downloads: it watches a small copy of the video and sometimes comments;
   every link left without a word raises the chance for the next one, a hit (many views or likes) or a link
-  the chat starts answering is looked at anyway, and a link someone asks it about is always watched first;
+  the chat answers or reacts to is looked at anyway, and a link someone asks it about is always watched first;
 - sometimes (`AI_COMMENT_PROBABILITY`) drops a line about a video it just sent, using the title, uploader,
   description, tags and top comments; after several downloads at once (`/catchup`, or "download the last 5"
   in chat) it gives at most one summary instead of commenting on each video;
@@ -178,6 +178,8 @@ there is no default provider. In allowed groups it:
 | `AI_LINK_WATCH` | `on`: a link from a site another bot downloads is watched too (small copy, frames and speech, cached per video) |
 | `AI_HYPE_VIEWS` / `AI_HYPE_LIKES` / `AI_HYPE_COMMENTS` | `1000000` / `100000` / `2000`: such a link is looked at even when the dice said no |
 | `AI_HYPE_REPLIES` | `2`: same when this many messages answer the link (0 = off) |
+| `AI_HYPE_REACTIONS` | `2`: same when the link gets this many reactions (the bot must be a group admin to see them; 0 = off) |
+| `AI_LINK_COOKIES` | cookie file for watching links, a path or an http(s) URL (Netscape format, best from a spare account): age- or region-limited posts are shown only to a logged-in account |
 | `AI_VIDEO_MAX_MB` | `100`: a video someone sent is looked at in full up to this size, otherwise by its thumbnail |
 | `AI_STALE_SECONDS` | `180`: messages missed while the bot was down are remembered but not answered |
 | `AI_LORE` / `AI_LORE_MAX` | `on` / `30`: "world info": short entries about the chat (people's stories, running jokes, the chat's own words), each with keywords; an entry goes into the prompt only when one of its keywords is in the latest messages, so the bot can know a lot and pay tokens only for what comes up |

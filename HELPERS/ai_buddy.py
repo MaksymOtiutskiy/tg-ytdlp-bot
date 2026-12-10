@@ -1858,8 +1858,8 @@ def _link_metadata(url: str, folder: str = None) -> dict:
         import yt_dlp
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 20,
                 "extract_flat": "in_playlist", "noplaylist": True}
-        cookie = getattr(Config, "COOKIE_FILE_PATH", "")
-        if cookie and os.path.isfile(cookie) and os.path.getsize(cookie) > 1000:
+        cookie = _link_cookiefile()
+        if cookie:
             opts["cookiefile"] = cookie
         if folder:
             from HELPERS import ai_vision
@@ -1899,6 +1899,35 @@ def _link_metadata(url: str, folder: str = None) -> dict:
     except Exception as e:
         logger.info(f"[AI] no metadata for {url[:80]}: {str(e).splitlines()[0][:150]}")
         return {}
+
+
+_cookie_copy = {}
+
+
+def _link_cookiefile():
+    """Cookies for watching links: AI_LINK_COOKIES (a file path or an http(s) URL of a Netscape cookie file,
+    best from a spare account), else the bot's default cookie file. Some posts (age or region limited)
+    are shown only to a logged-in account."""
+    src = str(_cfg("AI_LINK_COOKIES", "") or "").strip()
+    if src.lower().startswith(("http://", "https://")):
+        path, at = _cookie_copy.get(src, ("", 0))
+        if not path or time.time() - at > 3600:
+            try:
+                import tempfile
+                import requests
+                r = requests.get(src, timeout=15)
+                if r.ok and len(r.content) > 100:
+                    path = path or os.path.join(tempfile.gettempdir(), "ai_link_cookies.txt")
+                    with open(path, "wb") as f:
+                        f.write(r.content)
+                    _cookie_copy[src] = (path, time.time())
+            except Exception as e:
+                logger.info(f"[AI] link cookies not fetched: {e}")
+        src = path
+    for cookie in (src, getattr(Config, "COOKIE_FILE_PATH", "")):
+        if cookie and os.path.isfile(cookie) and os.path.getsize(cookie) > 1000:
+            return cookie
+    return None
 
 
 def _link_key(url: str) -> str:
@@ -2002,7 +2031,7 @@ def comment_link(app, message, url):
         logger.info(f"[AI] {chat_id} skipped link not commented (chance {probability:.0%})")
         # not this time, unless the video is a hit or the chat starts answering it (see _hype_*)
         with _lock:
-            _quiet_links[(chat_id, message.id)] = {"url": url, "at": time.time(), "by": set()}
+            _quiet_links[(chat_id, message.id)] = {"url": url, "at": time.time(), "by": set(), "msg": message}
             while len(_quiet_links) > 100:
                 _quiet_links.pop(next(iter(_quiet_links)))
         _executor.submit(_hype_check, app, message, url)
@@ -2034,6 +2063,26 @@ def _hype_check(app, message, url):
             logger.info(f"[AI] {message.chat.id} {url[:80]} is a hit "
                         f"({meta.get('view_count')} views, {meta.get('like_count')} likes), looking anyway")
             _link_comment_job(app, message, url)
+
+
+def observe_reaction(chat_id, message_id, actor=None, added=True, total=None):
+    """A reaction on a message (from the raw update): reactions on a link the persona kept quiet about
+    show the chat likes it, so it looks at the video after all (AI_HYPE_REACTIONS of them)."""
+    need = int(_cfg("AI_HYPE_REACTIONS", 2) or 0)
+    with _lock:
+        item = _quiet_links.get((chat_id, message_id))
+        if not item or need <= 0 or time.time() - item["at"] > 3600:
+            return
+        fans = item.setdefault("fans", set())
+        if actor is not None:
+            (fans.add if added else fans.discard)(actor)
+        count = max(len(fans), int(total or 0))
+        if count < need:
+            return
+    app = _app_ref
+    if app is not None and _take_quiet(chat_id, message_id) and _can_reply(chat_id, spontaneous=False):
+        logger.info(f"[AI] {chat_id} {count} reactions on {item['url'][:80]}, looking at it")
+        _executor.submit(_link_comment_job, app, item["msg"], item["url"])
 
 
 def _hype_reply(app, message):

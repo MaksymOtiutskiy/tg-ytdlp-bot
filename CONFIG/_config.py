@@ -318,6 +318,8 @@ class Config(object):
     AI_HYPE_LIKES = 100000
     AI_HYPE_COMMENTS = 2000
     AI_HYPE_REPLIES = 2               # ...and so is one that this many messages answer (0 = off)
+    AI_HYPE_REACTIONS = 2             # ...or that gets this many reactions (the bot must be an admin to see them; 0 = off)
+    AI_LINK_COOKIES = ""              # cookie file (path or URL) for watching links; some posts need a logged-in account
     AI_LORE = "on"                    # keyword-triggered notes ("world info"), rebuilt during long silences
     AI_LORE_MAX = 30                  # lore entries per chat
     AI_SLEEP_MINUTES = 90             # silence after which the memory is reworked in the background (0 = never)
