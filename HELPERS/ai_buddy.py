@@ -113,6 +113,9 @@ _pool_desc = {}           # sticker / GIF file_id -> what it shows (HELPERS/ai_v
 _sent_stickers = {}       # chat_id -> deque of sticker file_ids the persona sent lately
 _lock = threading.RLock()
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ai-buddy")
+# Watching videos (download, frames, speech) and link metadata take long: their own small pool, so the
+# talking above never waits behind them
+_watch_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ai-watch")
 _URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 # A download marker is followed only when the person actually asked for a download
 _DOWNLOAD_ASK_RE = P.words("download")
@@ -440,7 +443,9 @@ def _best_known_gif(chat_ids, query):
             score = sum(w in desc for w in words)
             if score > best_score:
                 best, best_score = fid, score
-    return best if best_score >= max(2, len(words) // 2) else None
+    # one or two words: all of them must fit; longer queries: at least half (and two) of the words
+    need = len(words) if len(words) <= 2 else max(2, len(words) // 2)
+    return best if best_score >= need else None
 
 
 def _send_gif(app, chat_id, reply_to=None, thread_id=None, query=None, groups=()):
@@ -676,14 +681,21 @@ _answered_ids = {}
 
 
 def _respond(app, message, task, reply=True, markers_only=False, text_allowed=True, must=False, context="",
-             lore_from=()):
+             lore_from=(), dedup=True, budget_free=None):
+    """dedup=False: a remark about something that happened (a finished download, a batch), not an answer to
+    the message it hangs on, so it neither skips an already answered message nor marks it answered.
+    must: think first and never stay silent; budget_free (default: same as must) also skips the token budget,
+    which only an answer to someone talking to the persona should."""
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
-    if not must and not ai_client.budget_ok():
+    if budget_free is None:
+        budget_free = must
+    if not budget_free and not ai_client.budget_ok():
         logger.info(f"[AI] {chat_id} skipped a remark: token budget")
         return
     asked_id = getattr(message, "id", None)
-    real = isinstance(asked_id, int) and not markers_only
+    asked_chat = chat_id  # [[group]] and [[reply N]] below may point the answer elsewhere
+    real = dedup and isinstance(asked_id, int) and not markers_only
     if real and _answered(chat_id, asked_id):
         logger.info(f"[AI] {chat_id} message {message.id} was answered already")
         return
@@ -742,13 +754,16 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     promised = bool(text) and not markers_only and (_PROMISE_RE.search(text) or (asked and _HANDOVER_RE.search(text)))
     if (empty_meme or promised) and not has_media and _memes_on(chat_id):
         actions += _media_for(chat_id, text or asked_text)
-    failed = []
+    failed, went_out = [], 0
     if promised:
         # "here you go": send the thing first, and do not say it if nothing could be sent
         media = [a for a in actions if a[0] in ("gif", "meme", "sticker")]
         actions = [a for a in actions if a[0] not in ("gif", "meme", "sticker")]
         failed = _run_actions(app, message, media)
-        if media and len(failed) == len(media):
+        went_out += len(media) - len(failed)
+        # the thing handed over may be a download, a poll... rather than a picture: then the words stay
+        other = any(a[0] in ("download", "audio", "catchup", "agent", "poll", "dice") for a in actions)
+        if (media and len(failed) == len(media)) or (not media and not other):  # nothing went out with it
             logger.info(f"[AI] {chat_id} nothing to hand over, dropped: {text[:120]}")
             _remember(chat_id, _persona_name() or P.YOU, P.MEDIA_NOT_SENT, own=True)
             text = ""
@@ -756,12 +771,13 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if text and not markers_only:
         _open_conversation(chat_id)
         _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id, quote=quote)
-    failed += _run_actions(app, message, actions)
-    if failed and not promised:
+    late_failed = _run_actions(app, message, actions)
+    went_out += len(actions) - len(late_failed)
+    if any(f in ("gif", "meme", "sticker") for f in late_failed) and not promised:
         _remember(chat_id, _persona_name() or P.YOU, P.MEDIA_NOT_SENT, own=True)
-    sent = bool(text or spoken or actions)
+    sent = bool(text or spoken or went_out)
     if sent and real:
-        _answered(chat_id, asked_id, mark=True)
+        _answered(asked_chat, asked_id, mark=True)
     return sent
 
 
@@ -944,18 +960,21 @@ def _send_poll(app, chat_id, arg, thread_id=None):
 
 
 def _run_actions(app, message, actions):
-    """Do what the model asked; returns the media markers that could not be sent."""
+    """Do what the model asked; returns the markers that did not go out (media that could not be sent, and
+    reactions / media dropped because memes are off in this chat)."""
     chat_id = message.chat.id
     thread_id = getattr(message, "message_thread_id", None)
     failed = []
     if not _memes_on(chat_id):
+        failed = [a[0] for a in actions if a[0] in ("react", "sticker", "gif", "meme")]
         actions = [a for a in actions if a[0] not in ("react", "sticker", "gif", "meme")]
     for name, arg in actions:
         try:
             if name == "react":
                 _react(app, chat_id, message.id, arg or "👍")
             elif name == "sticker":
-                _send_sticker(app, chat_id, arg, reply_to=message.id, thread_id=thread_id)
+                if not _send_sticker(app, chat_id, arg, reply_to=message.id, thread_id=thread_id):
+                    failed.append(name)  # no stickers learned in this chat, or Telegram refused it
             elif name == "gif":
                 groups = _shared_groups(app, getattr(getattr(message, "from_user", None), "id", None)) \
                     if chat_id > 0 else ()
@@ -1178,7 +1197,7 @@ def _summary_job(app, message, metas):
     lines = [json.dumps({k: m.get(k) for k in ("title", "uploader", "tags", "top_comments") if m.get(k)},
                         ensure_ascii=False)[:600] for m in metas[:20]]
     task = P.SUMMARY.format(count=len(metas), lines="\n".join(lines))
-    _respond(app, message, task)
+    _respond(app, message, task, dedup=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1493,7 +1512,6 @@ def observe_group_message(app, message, text=None, source="text"):
               user_id=getattr(getattr(message, "from_user", None), "id", None), raw=text)
     if not _chat_on(chat_id) or text.startswith("/") or _stale(message):
         return
-    _hype_reply(app, message)
 
     author = _author(message)
     link = _URL_RE.search(text)
@@ -1505,6 +1523,8 @@ def observe_group_message(app, message, text=None, source="text"):
     addressed = _is_addressed(app, message, text) or (not link_only and (
         (_in_dialog_with(chat_id, message) and not _addressed_to_someone_else(app, message, text))
         or _answers_bot(app, message, text)))
+    if not addressed:  # a reply also addressed to the persona is answered below, not looked at twice
+        _hype_reply(app, message)
     if addressed:
         _open_conversation(chat_id)
         _set_dialog(chat_id, message)
@@ -1530,7 +1550,7 @@ def observe_group_message(app, message, text=None, source="text"):
             task = P.ADDRESSED.format(author=author, status=status)
             watch = _link_to_watch(chat_id, message, link)
             if watch:
-                _executor.submit(_watch_and_respond, app, message, task, watch)
+                _watch_executor.submit(_watch_and_respond, app, message, task, watch)
             else:
                 _executor.submit(_respond, app, message, task, True, False, True, True)
         return
@@ -1852,7 +1872,7 @@ def _comment_job(app, message, meta):
         if folder:
             shutil.rmtree(folder, ignore_errors=True)
     task = P.COMMENT.format(author=_author(message), meta=json.dumps(meta, ensure_ascii=False)[:3000])
-    _respond(app, message, task)
+    _respond(app, message, task, dedup=False)
 
 
 def after_video(func):
@@ -1874,7 +1894,7 @@ def after_video(func):
                         state["metas"].append({k: v for k, v in meta.items() if not k.startswith("_")})
                         meta = None
                 if meta and meta.get("_comment") and _chat_on(chat_id):
-                    _executor.submit(_comment_job, app, message, meta)
+                    _watch_executor.submit(_comment_job, app, message, meta)
                 elif meta and meta.get("_folder"):
                     import shutil
                     shutil.rmtree(meta["_folder"], ignore_errors=True)
@@ -1943,13 +1963,20 @@ def _reply_context(app, message) -> str:
 def _link_metadata(url: str, folder: str = None) -> dict:
     """What yt-dlp knows about a link. With `folder`, also fetch a small copy of the video there and
     look at it (frames and speech), so the persona can talk about a video another bot posts."""
+    cookie_copy = None
     try:
         import yt_dlp
         opts = {"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 20,
                 "extract_flat": "in_playlist", "noplaylist": True}
         cookie = _link_cookiefile(url)
         if cookie:
-            opts["cookiefile"] = cookie
+            # yt-dlp writes the cookie jar back when done: a private copy keeps the downloads' file intact
+            import shutil
+            import tempfile
+            fd, cookie_copy = tempfile.mkstemp(prefix="ai-cookies-", suffix=".txt")
+            os.close(fd)
+            shutil.copyfile(cookie, cookie_copy)
+            opts["cookiefile"] = cookie_copy
         if folder:
             from HELPERS import ai_vision
             max_mb = int(getattr(Config, "AI_VIDEO_MAX_MB", 100) or 100)
@@ -1988,6 +2015,12 @@ def _link_metadata(url: str, folder: str = None) -> dict:
     except Exception as e:
         logger.info(f"[AI] no metadata for {url[:80]}: {str(e).splitlines()[0][:150]}")
         return {}
+    finally:
+        if cookie_copy:
+            try:
+                os.remove(cookie_copy)
+            except OSError:
+                pass
 
 
 _cookie_copy = {}
@@ -2050,9 +2083,25 @@ def _link_cached(key):
         return None
 
 
-def _link_store(key, meta):
+def _link_store(key, meta, limit=6000):
+    """Cache what is known about a link. Too long: the long fields are trimmed (never the JSON itself,
+    a cut JSON cannot be read back)."""
     from HELPERS import ai_vision
-    ai_vision._store(key, "link", json.dumps(meta, ensure_ascii=False)[:6000])
+    meta = dict(meta)
+    raw = json.dumps(meta, ensure_ascii=False)
+    for size in (1500, 800, 400, 200, 80):
+        if len(raw) <= limit:
+            break
+        for k, v in list(meta.items()):
+            if isinstance(v, str) and len(v) > size:
+                meta[k] = v[:size]
+            elif isinstance(v, list):
+                meta[k] = [x[:size] if isinstance(x, str) else x for x in v[:max(3, size // 50)]]
+        raw = json.dumps(meta, ensure_ascii=False)
+    if len(raw) > limit:  # still too long: keep only the short fields
+        meta = {k: v for k, v in meta.items() if not isinstance(v, (str, list, dict)) or len(json.dumps(v)) < 200}
+        raw = json.dumps(meta, ensure_ascii=False)
+    ai_vision._store(key, "link", raw)
 
 
 def _link_watch_on():
@@ -2122,6 +2171,9 @@ def _note_watched(chat_id, message_id, meta):
 
 def _link_comment_job(app, message, url):
     chat_id = message.chat.id
+    if not ai_client.budget_ok():  # nobody asked: not worth a download and the tokens when the budget is low
+        logger.info(f"[AI] {chat_id} skipped a link comment: token budget")
+        return
     meta = _watch(url)
     site = re.sub(r"^www\.", "", (re.findall(r"https?://([^/\s]+)", url) or [""])[0])
     seen = bool(meta.get("frames") or meta.get("speech"))
@@ -2130,7 +2182,7 @@ def _link_comment_job(app, message, url):
     if seen:
         _note_watched(chat_id, message.id, meta)
     # a video it really watched gets a word (thinking first) or at least a reaction
-    if _respond(app, message, task, True, must=seen):
+    if _respond(app, message, task, True, must=seen, budget_free=False):
         _link_misses.pop(chat_id, None)
     else:
         _link_misses[chat_id] = _link_misses.get(chat_id, 0) + 1
@@ -2150,7 +2202,7 @@ def comment_link(app, message, url):
     # every link left without a word raises the chance for the next one (0.3, 0.6, 0.9, then surely)
     probability = min(1.0, base * (1 + _link_misses.get(chat_id, 0))) if base > 0 else 0
     if random.random() < probability and _can_reply(chat_id, spontaneous=True):
-        _executor.submit(_link_comment_job, app, message, url)
+        _watch_executor.submit(_link_comment_job, app, message, url)
     else:
         _link_misses[chat_id] = _link_misses.get(chat_id, 0) + 1
         logger.info(f"[AI] {chat_id} skipped link not commented (chance {probability:.0%})")
@@ -2159,7 +2211,7 @@ def comment_link(app, message, url):
             _quiet_links[(chat_id, message.id)] = {"url": url, "at": time.time(), "by": set(), "msg": message}
             while len(_quiet_links) > 100:
                 _quiet_links.pop(next(iter(_quiet_links)))
-        _executor.submit(_hype_check, app, message, url)
+        _watch_executor.submit(_hype_check, app, message, url)
 
 
 _quiet_links = {}  # (chat id, message id) -> a skipped link the persona kept quiet about
@@ -2207,7 +2259,7 @@ def observe_reaction(chat_id, message_id, actor=None, added=True, total=None):
     app = _app_ref
     if app is not None and _take_quiet(chat_id, message_id) and _can_reply(chat_id, spontaneous=False):
         logger.info(f"[AI] {chat_id} {count} reactions on {item['url'][:80]}, looking at it")
-        _executor.submit(_link_comment_job, app, item["msg"], item["url"])
+        _watch_executor.submit(_link_comment_job, app, item["msg"], item["url"])
 
 
 def _hype_reply(app, message):
@@ -2217,14 +2269,17 @@ def _hype_reply(app, message):
         return
     chat_id = message.chat.id
     need = int(_cfg("AI_HYPE_REPLIES", 2) or 0)
-    who = getattr(getattr(message, "from_user", None), "id", None)
+    user = getattr(message, "from_user", None)
+    who = getattr(user, "id", None)
+    if who is None or getattr(user, "is_bot", False):
+        return  # only people count, each of them once
     with _lock:
         item = _quiet_links.get((chat_id, replied.id))
         if not item or need <= 0 or time.time() - item["at"] > 3600:
             return
-        item["by"].add((who, message.id))
+        item["by"].add(who)
         if len(item["by"]) < need:
             return
     if _take_quiet(chat_id, replied.id) and _can_reply(chat_id, spontaneous=False):
         logger.info(f"[AI] {chat_id} the chat is answering {item['url'][:80]}, looking at it")
-        _executor.submit(_link_comment_job, app, replied, item["url"])
+        _watch_executor.submit(_link_comment_job, app, replied, item["url"])

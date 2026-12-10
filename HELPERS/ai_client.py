@@ -407,10 +407,10 @@ def see(prompt: str, jpeg: bytes, max_tokens: int = 120) -> str:
                 _record(getattr(usage, "input_tokens", 0) + getattr(usage, "output_tokens", 0))
             return "".join(b.text for b in response.content if b.type == "text").strip()
         kwargs = {}
-        effort = _reasoning(name) if own else None
+        effort = _reasoning(name)
         if effort:
             kwargs["reasoning_effort"] = effort
-        response = client.chat.completions.create(
+        response = _openai().chat.completions.create(
             model=name, max_tokens=max_tokens, temperature=0.2,
             messages=[{"role": "user", "content": [
                 {"type": "text", "text": prompt},
