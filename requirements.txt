@@ -2,7 +2,6 @@
 # pyrogram is outdated; switch to actively maintained PyroTGFork
 pyrotgfork
 aiohttp
-aiofiles
 requests<3,>=2.8.1
 fastapi
 uvicorn[standard]
@@ -10,12 +9,11 @@ jinja2
 python-multipart
 psutil
 TgCrypto>=1.2.5
-moviepy==1.0.3
 tldextract
 pillow
 chardet
 sdnotify
-firebase-admin
+# firebase-admin  # only for Firebase with a service account (USE_FIREBASE); the default local database and MongoDB need nothing
 bgutil-ytdlp-pot-provider
 
 # Только для yt-dlp — разрешить пре-релизы и переустановить «с нуля»

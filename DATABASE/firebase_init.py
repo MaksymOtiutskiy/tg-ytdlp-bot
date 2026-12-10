@@ -8,8 +8,11 @@ from typing import Any, Dict, List, Optional
 import requests
 from requests import Session
 from requests.adapters import HTTPAdapter
-import firebase_admin
-from firebase_admin import credentials, db as admin_db
+try:  # optional: only for Firebase with a service account; REST and the local dump.json work without it
+    import firebase_admin
+    from firebase_admin import credentials, db as admin_db
+except ImportError:
+    firebase_admin = credentials = admin_db = None
 
 from CONFIG.config import Config
 from CONFIG.messages import Messages, safe_get_messages
@@ -41,6 +44,8 @@ def _init_firebase_admin_if_needed() -> bool:
     Prefers credentials from GOOGLE_APPLICATION_CREDENTIALS or
     Config.FIREBASE_SERVICE_ACCOUNT (path to service account JSON).
     """
+    if firebase_admin is None:
+        return False
     if firebase_admin._apps:
         return True
 
