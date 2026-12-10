@@ -6,6 +6,10 @@ No `CONFIG/config.py` and no secret files are needed: when `CONFIG/config.py` is
 
 ## Service settings
 
+The image is built without the big Arabic / Chinese-Japanese-Korean / Indian fonts (only needed to burn
+such subtitles into videos); add `--build-arg EXTRA_FONTS=1` (Render: Docker build args) if you need them.
+The web dashboard's libraries are installed the first time the dashboard starts.
+
 - Runtime: Docker, `./Dockerfile`, leave **Docker Command empty** (the image runs `docker-entrypoint.sh`).
 - Or create it from `render.yaml` (Blueprint).
 

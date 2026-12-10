@@ -75,8 +75,10 @@ No key at all? It's a plain downloader, and nothing breaks.
 | Memory at rest | | **~260 MB**, fits a 512 MB instance |
 
 Unused libraries are gone (moviepy and its own ffmpeg copy, numpy, aiofiles); all video work goes
-through one system ffmpeg. The AI client of *your* provider, the Anthropic SDK and the agent's sandbox
-are **installed on first use**, only if your setup needs them. Firebase is optional.
+through one system ffmpeg. The Anthropic SDK and the agent's sandbox are **installed on first use**,
+only if your setup needs them; the web dashboard's libraries only when the dashboard runs. Firebase is
+optional. The Docker image skips the several-hundred-MB Arabic / CJK / Indian subtitle fonts unless you
+build it with `--build-arg EXTRA_FONTS=1`.
 
 ---
 

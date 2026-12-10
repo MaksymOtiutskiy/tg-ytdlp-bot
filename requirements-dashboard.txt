@@ -1,0 +1,6 @@
+# The web dashboard (web/dashboard_app.py), off in light mode. docker-entrypoint.sh installs these the first
+# time the dashboard starts; without Docker: pip install -r requirements-dashboard.txt
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart

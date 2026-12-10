@@ -7,32 +7,28 @@ FROM python:3.10-slim
 ARG TZ=Europe/Kyiv
 ENV TZ="$TZ"
 
-# System dependencies:
-# - git, ffmpeg, mediainfo, rsync (README: base deps + FFmpeg)
-# - font packages for Arabic/Asian and emoji support (README: optional fonts)
+# System dependencies: ffmpeg, mediainfo, rsync, basic fonts with emoji for subtitles.
+# Fonts for burning Arabic, Chinese/Japanese/Korean and Indian subtitles into videos are several hundred
+# MB; build with --build-arg EXTRA_FONTS=1 if your chats need them.
+ARG EXTRA_FONTS=0
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
     ffmpeg \
     mediainfo \
     rsync \
     fonts-noto-core \
-    fonts-noto-extra \
-    #fonts-kacst \
-    fonts-kacst-one \
-    fonts-noto-cjk \
-    fonts-indic \
     fonts-noto-color-emoji \
     fontconfig \
     libass9 \
     ca-certificates \
+    && if [ "$EXTRA_FONTS" = "1" ]; then \
+        apt-get install -y --no-install-recommends git fonts-noto-extra fonts-kacst-one fonts-noto-cjk fonts-indic \
+        && git clone --depth 1 https://github.com/aliftype/amiri.git /tmp/amiri \
+        && mkdir -p /usr/share/fonts/truetype/amiri \
+        && cp /tmp/amiri/fonts/*.ttf /usr/share/fonts/truetype/amiri/ \
+        && rm -rf /tmp/amiri; \
+    fi \
+    && fc-cache -f \
     && rm -rf /var/lib/apt/lists/*
-
-# Optional: install Amiri Arabic font (as in README)
-RUN git clone https://github.com/aliftype/amiri.git /tmp/amiri \
-    && mkdir -p /usr/share/fonts/truetype/amiri \
-    && cp /tmp/amiri/fonts/*.ttf /usr/share/fonts/truetype/amiri/ \
-    && fc-cache -fv \
-    && rm -rf /tmp/amiri
 
 # Deno: JavaScript runtime for yt-dlp's YouTube n/sig challenge solver (yt-dlp-ejs).
 # Without a JS runtime YouTube only offers images/storyboards, so downloads fail.

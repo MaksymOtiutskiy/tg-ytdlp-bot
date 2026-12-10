@@ -68,6 +68,9 @@ echo "Starting Telegram bot..."
 python magic.py &
 BOT_PID=$!
 
+# The dashboard's web libraries are not in the base install: fetch them the first time it runs
+python -c "import fastapi, uvicorn, jinja2, multipart" 2>/dev/null || pip install --no-cache-dir -q -r requirements-dashboard.txt
+
 # Start the dashboard in background
 echo "Starting dashboard on port ${DASHBOARD_PORT}..."
 python -m uvicorn web.dashboard_app:app --host 0.0.0.0 --port ${DASHBOARD_PORT} &

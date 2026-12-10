@@ -131,8 +131,9 @@ _SR = "aformat=sample_rates=24000:channel_layouts=mono"
 _LOUD = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=24000"  # effects cut loudness: bring it back to the plain voice
 EFFECTS = {
     # walkie-talkie: narrow band, squashed and a bit crunchy, a burst of static before and a "roger" beep after
-    "radio": ("highpass=f=500,lowpass=f=2800,acompressor=threshold=-24dB:ratio=9:attack=5:release=50,"
-              "acrusher=bits=6:mode=log:mix=0.18,volume=2.2", "radio"),
+    "radio": ("highpass=f=700,lowpass=f=2600,equalizer=f=1500:t=q:w=1:g=8,volume=9,"
+              "asoftclip=type=hard:threshold=0.45,acrusher=bits=5:mode=log:mix=0.35,"
+              "highpass=f=600,lowpass=f=2800", "radio"),
     "phone": ("highpass=f=300,lowpass=f=3400,acompressor=threshold=-20dB:ratio=4,acrusher=bits=10:mix=0.1", None),
     # megaphone: a horn's honky midrange, driven into hard clipping, with a short metallic ring
     "megaphone": ("highpass=f=600,lowpass=f=4500,equalizer=f=1700:t=q:w=1.2:g=10,volume=6,"
@@ -174,7 +175,10 @@ def apply_effect(src: str, effect: str, out_path: str) -> str:
         return src
     voice_filter, extra = EFFECTS[effect]
     if extra == "radio":
-        graph = (f"[0:a]{_SR},{voice_filter},{_SR}[v];"
+        graph = (f"[0:a]{_SR},{voice_filter},{_SR}[dry];"
+                 # a steady hiss under the voice while the button is held
+                 f"anoisesrc=c=pink:a=0.04,highpass=f=800,lowpass=f=3000,{_SR}[hiss];"
+                 f"[dry][hiss]amix=inputs=2:duration=first:normalize=0[v];"
                  f"anoisesrc=d=0.22:c=white:a=0.35,highpass=f=900,lowpass=f=3500,{_SR},afade=t=out:st=0.12:d=0.1[n];"
                  f"sine=f=1250:d=0.09,volume=0.35,{_SR}[b1];sine=f=950:d=0.09,volume=0.35,{_SR}[b2];"
                  f"anoisesrc=d=0.12:c=white:a=0.25,highpass=f=900,lowpass=f=3500,{_SR}[n2];"
