@@ -864,9 +864,12 @@ def _text_to_read(message) -> str:
     """"Read this aloud" with a text: the text itself, word for word, without the model retyping it (a long text
     would not fit in its answer). The text is the replied message, or what follows the request in this one."""
     asked = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
-    match = _READ_ALOUD_RE.search(asked[:200])
-    if not match:
+    # the request may stand anywhere ("...my thoughts. Read aloud the following text: <text>"): the last one counts
+    # (an instruction line: the word is near the start of its line, not deep inside a paragraph)
+    matches = [m for m in _READ_ALOUD_RE.finditer(asked) if m.start() - (asked.rfind("\n", 0, m.start()) + 1) < 120]
+    if not matches:
         return ""
+    match = matches[-1]
     reply = getattr(message, "reply_to_message", None)
     replied = (getattr(reply, "text", None) or getattr(reply, "caption", None) or "").strip() if reply else ""
     if len(replied) >= 40:
