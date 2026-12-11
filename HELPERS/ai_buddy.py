@@ -710,6 +710,18 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if real and _answered(chat_id, asked_id):
         logger.info(f"[AI] {chat_id} message {message.id} was answered already")
         return
+    reading = _text_to_read(message) if real and must else ""
+    if reading:  # "read this aloud": the voice message is the answer
+        from HELPERS import voice_out
+        sent = voice_out.enabled() and voice_out.send_spoken(
+            app, chat_id, reading, kind="voice", reply_to=message.id, thread_id=thread_id, max_chars=READ_MAX_CHARS)
+        logger.info(f"[AI] {chat_id} read aloud {len(reading)} chars: {sent}")
+        if sent:
+            _mark_replied(chat_id)
+            _remember(chat_id, _persona_name() or P.YOU, P.VOICE + P.READ_ALOUD.format(chars=len(reading)), own=True)
+            if dedup:
+                _answered(chat_id, asked_id, mark=True)
+            return True
     with typing(app, chat_id, thread_id) if not markers_only else _nullcontext():
         with ai_client.deep() if must else _nullcontext():  # talked to directly: worth thinking first
             text, actions = _think(chat_id, task, context, lore_from)
@@ -841,6 +853,29 @@ def _shared_groups(app, user_id, first=False):
             if first:
                 return found
     return found
+
+
+_READ_ALOUD_RE = re.compile(r"(зачитай|прочитай|прочти|начитай|озвуч\w*|read (?:it |this )?(?:out|aloud)|read this)",
+                            re.IGNORECASE)
+READ_MAX_CHARS = 15000  # about 15 minutes of speech
+
+
+def _text_to_read(message) -> str:
+    """"Read this aloud" with a text: the text itself, word for word, without the model retyping it (a long text
+    would not fit in its answer). The text is the replied message, or what follows the request in this one."""
+    asked = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
+    match = _READ_ALOUD_RE.search(asked[:200])
+    if not match:
+        return ""
+    reply = getattr(message, "reply_to_message", None)
+    replied = (getattr(reply, "text", None) or getattr(reply, "caption", None) or "").strip() if reply else ""
+    if len(replied) >= 40:
+        return replied
+    rest = asked[match.end():].lstrip(" :,.-—\n")
+    first_line, _, body = rest.partition("\n")
+    # "read this: <text>" or "read it\n<text>": the text after the request
+    candidate = body.strip() if len(first_line) < 60 and len(body.strip()) >= 150 else rest
+    return candidate if len(candidate) >= 150 else ""
 
 
 def _say(app, message, kind, text, reply=True) -> bool:

@@ -483,14 +483,22 @@ def _backends():
     return [engines[n] for n in order]
 
 
-def synthesize(text: str, folder: str, voice: str = "", name: str = "speech", mood: str = "") -> str:
+LONG_TEXT = 1200  # characters: longer texts go to edge-tts first (Gemini's speech times out on them)
+
+
+def synthesize(text: str, folder: str, voice: str = "", name: str = "speech", mood: str = "",
+               max_chars: int = 4000) -> str:
     """Text -> mp3 in `folder`; returns the path or '' (logged). `mood`: how to say this line ("angry")."""
-    text = (text or "").strip()[:4000]
+    text = (text or "").strip()[:max_chars]
     if not plain(text):
         return ""
     out = os.path.join(folder, name + ".mp3")
     errors = []
-    for backend, available in _backends():
+    backends = _backends()
+    if len(text) > LONG_TEXT:  # a long text read aloud: the engine that takes any length, the rest as fallbacks
+        edge = (_speak_edge, _edge_available())
+        backends = [edge] + [b for b in backends if b[0] is not _speak_edge]
+    for backend, available in backends:
         if not available:
             continue
         try:
@@ -569,7 +577,7 @@ def _duration(path: str) -> int:
 
 
 def send_spoken(app, chat_id, text, kind="voice", reply_to=None, thread_id=None, voice="", audio_path="",
-                mood="") -> bool:
+                mood="", max_chars: int = 4000) -> bool:
     """Say `text` (or send `audio_path`) as a voice message or a circle. True when sent."""
     from pyrogram import enums
     from pyrogram.types import ReplyParameters
@@ -591,7 +599,7 @@ def send_spoken(app, chat_id, text, kind="voice", reply_to=None, thread_id=None,
                 stop.wait(4)
         threading.Thread(target=_keep_recording, daemon=True).start()
         effect, mood = split_effect(mood)
-        source = audio_path or synthesize(text, folder, voice, mood=mood)
+        source = audio_path or synthesize(text, folder, voice, mood=mood, max_chars=max_chars)
         if not source:
             return False
         if effect:
