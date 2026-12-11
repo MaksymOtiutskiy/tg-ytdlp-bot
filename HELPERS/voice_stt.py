@@ -6,7 +6,7 @@ Voice messages and video notes (allowed groups, and private chats with the AI pe
   STT_API_KEY    key for that service
   STT_MODEL      e.g. whisper-large-v3-turbo (Groq)
   STT_LANGUAGE   optional hint, e.g. uk
-  STT_REPLY      1 (default): reply to the voice with its text; 0: only feed it to the AI buddy
+  STT_REPLY      0 (default): the voice only reaches the AI buddy (it hears it); 1: also reply with its text
 
 The transcript is also given to the AI buddy as if the person had typed it.
 """
@@ -88,6 +88,9 @@ def _job(app, message):
     media = getattr(message, "voice", None) or getattr(message, "video_note", None)
     if media is None:
         return
+    sender = getattr(message, "from_user", None)
+    if sender is not None and (getattr(sender, "is_self", False) or getattr(sender, "is_bot", False)):
+        return  # its own voice (or another bot's) comes back as an update: nothing to transcribe
     max_seconds = int(_cfg("STT_MAX_SECONDS", 600) or 600)
     if getattr(media, "duration", 0) and media.duration > max_seconds:
         return
@@ -105,7 +108,7 @@ def _job(app, message):
         if private:
             observe_private_message(app, message, text=text)
             return
-        if str(_cfg("STT_REPLY", "1")).lower() not in ("0", "false", "no", "off"):
+        if str(_cfg("STT_REPLY", "0")).lower() in ("1", "true", "yes", "on"):
             from pyrogram.types import ReplyParameters
             kwargs = {"reply_parameters": ReplyParameters(message_id=message.id)}
             if getattr(message, "message_thread_id", None):

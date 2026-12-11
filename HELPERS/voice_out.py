@@ -25,6 +25,7 @@ ffmpeg turns the speech into Opus (voice) or a 384x384 video with a sound wave (
 import asyncio
 import os
 import re
+import time
 import shutil
 import subprocess
 import tempfile
@@ -266,7 +267,7 @@ def _gemini_prompt(text: str, style: str, mood: str) -> str:
     return "### DIRECTOR'S NOTES\n" + "\n".join(notes) + "\n\n### TRANSCRIPT\n" + text
 
 
-def _speak_gemini(text, out_path, voice="", mood=""):
+def _speak_gemini(text, out_path, voice="", mood="", timeout=None):
     """Gemini speech: natural, follows a way of speaking ("lazily, with a smirk") and the mood of the line."""
     import base64
     import requests
@@ -279,7 +280,7 @@ def _speak_gemini(text, out_path, voice="", mood=""):
     for model in [m.strip() for m in str(_cfg("TTS_GEMINI_MODEL", "gemini-3.8-flash-lite-tts,gemini-2.5-flash-preview-tts")).split(",") if m.strip()]:
         response = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                                  headers={"x-goog-api-key": gemini_key()}, json=body,
-                                 timeout=float(_cfg("TTS_GEMINI_TIMEOUT", 25) or 25))
+                                 timeout=timeout or float(_cfg("TTS_GEMINI_TIMEOUT", 25) or 25))
         data = response.json()
         if "error" in data:
             last = f"{model}: {data['error'].get('message', '')[:150]}"
@@ -303,6 +304,68 @@ def _speak_gemini(text, out_path, voice="", mood=""):
             return
         last = f"{model}: ffmpeg failed"
     raise RuntimeError(last or "no Gemini TTS model")
+
+
+READ_STYLE = ("reading a text aloud to friends: expressive and alive, with emotions that follow the meaning, "
+              "natural intonation and correct word stress, short pauses between items")
+
+
+def _split_for_speech(text: str, size: int = 900) -> list:
+    """Pieces of at most `size` characters, cut at paragraphs, then sentences, then spaces."""
+    units = []  # (separator before it, text)
+    for para in re.split(r"\n\s*\n", text):
+        para = " ".join(para.split())
+        if not para:
+            continue
+        sentences = [para] if len(para) <= size else re.split(r"(?<=[.!?…»])\s+", para)
+        for i, sentence in enumerate(sentences):
+            while len(sentence) > size:  # an endless sentence: cut at a space
+                cut = sentence.rfind(" ", 0, size)
+                cut = cut if cut > 0 else size
+                units.append(("\n\n" if i == 0 else " ", sentence[:cut]))
+                sentence, i = sentence[cut:].strip(), 1
+            units.append(("\n\n" if i == 0 else " ", sentence))
+    pieces, current = [], ""
+    for sep, unit in units:
+        if current and len(current) + len(sep) + len(unit) > size:
+            pieces.append(current)
+            current = unit
+        else:
+            current = current + sep + unit if current else unit
+    if current:
+        pieces.append(current)
+    return pieces
+
+
+def _speak_gemini_long(text, out_path, voice="", mood=""):
+    """A long text with Google's voice: read in pieces at once (a few in parallel), then glued in order."""
+    from concurrent.futures import ThreadPoolExecutor
+    pieces = _split_for_speech(text)
+    folder = os.path.dirname(out_path)
+    style = ", ".join(x for x in (mood, READ_STYLE) if x)
+    voice = voice or _gemini_persona().get("voice", "")
+
+    def one(item):
+        index, piece = item
+        path = os.path.join(folder, f"part{index:03d}.mp3")
+        for attempt in range(3):  # a busy free tier answers "try again" now and then
+            try:
+                _speak_gemini(piece, path, voice, style, timeout=90)
+                return path
+            except Exception as e:
+                if attempt == 2:
+                    raise
+                logger.info(f"[VOICE] piece {index} again: {str(e)[:100]}")
+                time.sleep(3 * (attempt + 1))
+
+    with ThreadPoolExecutor(max_workers=int(_cfg("TTS_GEMINI_PARALLEL", 3) or 3)) as pool:
+        paths = list(pool.map(one, enumerate(pieces)))
+    listing = os.path.join(folder, "parts.txt")
+    with open(listing, "w", encoding="utf-8") as f:
+        f.writelines(f"file '{os.path.basename(p)}'\n" for p in paths)
+    if not _run_ffmpeg(["-f", "concat", "-safe", "0", "-i", listing, "-c", "copy", out_path]):
+        raise RuntimeError("could not glue the pieces")
+    logger.info(f"[VOICE] long text: {len(pieces)} pieces with Google's voice")
 
 
 QWEN_SPEAKERS = {"Aiden": "male", "Dylan": "male", "Eric": "male", "Ryan": "male", "Uncle_fu": "male, older",
@@ -495,9 +558,11 @@ def synthesize(text: str, folder: str, voice: str = "", name: str = "speech", mo
     out = os.path.join(folder, name + ".mp3")
     errors = []
     backends = _backends()
-    if len(text) > LONG_TEXT:  # a long text read aloud: the engine that takes any length, the rest as fallbacks
-        edge = (_speak_edge, _edge_available())
-        backends = [edge] + [b for b in backends if b[0] is not _speak_edge]
+    if len(text) > LONG_TEXT:
+        # a long text read aloud: Google's voice in pieces (emotions, stress, the persona's voice), glued
+        # together; edge-tts (any length, plainer) only if that fails
+        backends = [(_speak_gemini_long, _gemini_available()), (_speak_edge, _edge_available())] + \
+                   [b for b in backends if b[0] not in (_speak_edge, _speak_gemini)]
     for backend, available in backends:
         if not available:
             continue
