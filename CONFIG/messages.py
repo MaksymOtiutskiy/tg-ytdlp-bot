@@ -32,14 +32,24 @@ class Messages(object):
         if name.startswith('_'):
             return super().__getattribute__(name)
         
-        # STRICT: Only use language-specific messages, NO fallback to English
         if hasattr(self, '_messages') and self._messages and name in self._messages:
             value = self._messages[name]
             if isinstance(value, str):
                 return _format_message(value)
             return value
-        
-        # If message not found in selected language, return placeholder
+
+        # A text missing in this language: show the English one rather than a "[KEY]" placeholder
+        try:
+            english = get_messages(None, 'en') or {}
+        except Exception:
+            english = {}
+        if name in english:
+            value = english[name]
+            if isinstance(value, str):
+                return _format_message(value)
+            return value
+
+        # Not defined anywhere: return placeholder
         return f"[{name}]"
 
     # All messages are now loaded dynamically from language-specific files

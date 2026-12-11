@@ -31,6 +31,8 @@ def enabled() -> bool:
 
 def _texts():
     lang = (os.environ.get("DEFAULT_LANGUAGE") or "en").strip().lower()[:2]
+    if lang == "ua":
+        lang = "uk"
     online, resting = _TEXTS.get(lang, _TEXTS["en"])
     return os.environ.get("BOT_STATUS_ONLINE") or online, os.environ.get("BOT_STATUS_RESTING") or resting
 

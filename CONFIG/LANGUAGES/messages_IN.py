@@ -119,7 +119,7 @@ class Messages(object):
 • <code>/mediainfo on/off</code> → मीडिया जानकारी
 • <code>/nsfw on/off</code> → NSFW धुंधलापन
 • <code>/tags</code> → सहेजे गए टैग देखें
-• <code>/sub on/off</code> → उपशीर्षक
+• <code>/subs on/off</code> → उपशीर्षक
 • <code>/keyboard</code> → कीबोर्ड (OFF/1x3/2x3)
 
 🏷️ <b>टैग:</b>

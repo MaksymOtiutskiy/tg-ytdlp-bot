@@ -75,8 +75,10 @@ No key at all? It's a plain downloader, and nothing breaks.
 | Memory at rest | | **~260 MB**, fits a 512 MB instance |
 
 Unused libraries are gone (moviepy and its own ffmpeg copy, numpy, aiofiles); all video work goes
-through one system ffmpeg. The Anthropic SDK and the agent's sandbox are **installed on first use**,
-only if your setup needs them; the web dashboard's libraries only when the dashboard runs. Firebase is
+through one system ffmpeg. The AI client (openai / anthropic), voice (edge-tts), the Google Docs login
+(google-auth) and the agent's sandbox (wasmtime) are **installed on first use**, only if your setup needs
+them (`AUTO_INSTALL=0` to install `requirements-optional.txt` yourself); the Docker image already has openai
+and edge-tts. The web dashboard's libraries load only when the dashboard runs. Firebase is
 optional. The Docker image skips the several-hundred-MB Arabic / CJK / Indian subtitle fonts unless you
 build it with `--build-arg EXTRA_FONTS=1`.
 
@@ -88,7 +90,8 @@ build it with `--build-arg EXTRA_FONTS=1`.
 1. Create a bot with [@BotFather](https://t.me/BotFather) and turn **off** Group Privacy (Bot Settings →
    Group Privacy), so it sees ordinary messages in groups.
 2. Get `API_ID` and `API_HASH` at [my.telegram.org](https://my.telegram.org).
-3. Add the bot to your group as an **admin**: it can then see reactions and use `/catchup`.
+3. Add the bot to your group as an **admin**: it can then see reactions. Links missed while it was offline
+   are fetched with `/catchup` (bot admins).
 
 ### 2. Settings
 Copy `.env.local.example` to `.env.local` and fill in:
@@ -144,9 +147,11 @@ character.
 |---|---|---|
 | a link | anywhere | download it |
 | `/menu` | group / private | downloads, quality, AI chattiness, reactions, memes, break, language |
-| `/catchup [N]` | group | download links from the last N messages that got no video |
+| `/catchup [N]` | group, bot admins | download links from the last N messages that got no video |
 | `/pause [30 / 2h / 1d]`, `/resume` | group | a break from downloading (or just say it) |
-| `/links on/off` | group | downloads on, or chat only |
+| `/stop` | group | stop the download queue |
+| `/links on/off` | group, bot admins | downloads on, or chat only |
+| `/nsfw on/off` | anywhere | `off` blurs 18+ previews, `on` = no blur |
 | `/lang` | anywhere | interface language |
 
 Or just ask in words: "grab the last 3 videos", "stop downloading from insta", "go rest for an hour".

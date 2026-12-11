@@ -1,9 +1,15 @@
 start - Start the bot
 lang - Change language
 help - Show help instructions
+menu - Bot settings: downloads, AI chat, pause, language
+pause - Pause downloads in the group (/pause 30, 2h, 1d)
+resume - Resume downloads after a pause
+stop - Stop queued downloads
+links - on/off: download links here or only chat
+catchup - Download links the bot missed (admins)
 keyboard - Show keyboard (off/1x3/2x3/full)
-settings - All commands of both
-add_bot_to_group - Terms of Use
+settings - Downloader settings (format, cookies, subtitles...)
+add_bot_to_group - How to use the bot in your group
 clean - Delete cookies & broken downloads (args/nsfw/proxy/flood_wait)
 vid - + URL - Download video from link
 img - + URL - Download image from link
@@ -23,5 +29,5 @@ check_cookie - Check and validate cookie
 save_as_cookie - Save text as cookie (or upload *.TXT)
 tags - Get all your #tags
 usage - Get all your logs
-nsfw - on/off - turn on/off blur nsfw content
+nsfw - on = no blur, off = blur 18+ previews
 args - change yt-dlp hook arguments (grouped menu)

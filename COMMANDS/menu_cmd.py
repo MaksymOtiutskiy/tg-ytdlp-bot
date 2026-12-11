@@ -26,14 +26,17 @@ T = {
         "close": "✖️ Закрити", "back": "⬅️ Назад", "private": "👤 Особисті",
         "on": "увімкнено", "off": "вимкнено",
         "s_links": "Скачування: {v}", "s_quality": "Якість: {v}", "s_sites": "Не качає з: {v}",
-        "s_ai": "Балачки: {v}", "s_chat": "Балакучість: {v}", "s_memes": "Реакції і меми: {v}",
+        "s_ai": "Балачки: {v}", "s_chat": "Балакучість: {v}", "s_memes": "Реакції, гіфки, меми: {v}",
         "s_pause": "Перекур: {v}", "s_lang": "Мова: {v}",
-        "none": "—", "working": "працює", "until": "до {t}", "until_resume": "поки не покличуть",
+        "none": "—", "working": "немає", "until": "до {t}", "until_resume": "поки не покличуть",
         "t_links": "Качати посилання", "t_caption": "Короткий підпис до відео",
         "sites_hint": "Щоб не качати з якогось сайту, скажи боту словами («не качай з інсти»). Натисни на сайт, щоб знову качати.",
+        "sites_hint_no_ai": "Список заповнюється, коли увімкнені балачки (ШІ): попросіть бота словами. Натисни на сайт, щоб знову качати.",
+        "not_set_up": "не налаштовано",
+        "ai_not_set_up": "ШІ не налаштований: додайте AI_PROVIDER, AI_API_KEY і AI_MODEL (див. docs/RENDER.md).",
         "t_ai": "Балакати в чаті", "t_memes": "Реакції, гіфки, меми",
         "quiet": "🤫 тихий", "normal": "🙂 звичайний", "chatty": "🗣 балакучий",
-        "p30": "30 хв", "p60": "1 год", "p180": "3 год", "pinf": "поки не покличу", "resume": "▶️ До роботи",
+        "p30": "30 хв", "p60": "1 год", "p180": "3 год", "pinf": "поки не покличуть", "resume": "▶️ До роботи",
         "best": "макс",
         "pick_group": "Обери групу або особисті налаштування:",
         "t_ai_private": "ШІ в особистих", "t_keyboard": "Кнопки внизу (/clean /settings…)",
@@ -46,22 +49,72 @@ T = {
         "close": "✖️ Close", "back": "⬅️ Back", "private": "👤 Private",
         "on": "on", "off": "off",
         "s_links": "Downloads: {v}", "s_quality": "Quality: {v}", "s_sites": "Not downloaded from: {v}",
-        "s_ai": "Chat: {v}", "s_chat": "Chattiness: {v}", "s_memes": "Reactions and memes: {v}",
+        "s_ai": "Chat: {v}", "s_chat": "Chattiness: {v}", "s_memes": "Reactions, GIFs, memes: {v}",
         "s_pause": "Smoke break: {v}", "s_lang": "Language: {v}",
-        "none": "—", "working": "working", "until": "until {t}", "until_resume": "until called back",
+        "none": "—", "working": "none", "until": "until {t}", "until_resume": "until called back",
         "t_links": "Download links", "t_caption": "Short video captions",
         "sites_hint": "To skip a site, just tell the bot (\"don't download from instagram\"). Tap a site to download from it again.",
+        "sites_hint_no_ai": "This list is filled when the chat (AI) is on: ask the bot in words. Tap a site to download from it again.",
+        "not_set_up": "not set up",
+        "ai_not_set_up": "The AI is not set up: add AI_PROVIDER, AI_API_KEY and AI_MODEL (see docs/RENDER.md).",
         "t_ai": "Talk in the chat", "t_memes": "Reactions, GIFs, memes",
         "quiet": "🤫 quiet", "normal": "🙂 normal", "chatty": "🗣 chatty",
-        "p30": "30 min", "p60": "1 h", "p180": "3 h", "pinf": "until called", "resume": "▶️ Back to work",
+        "p30": "30 min", "p60": "1 h", "p180": "3 h", "pinf": "until called back", "resume": "▶️ Back to work",
         "best": "max",
         "pick_group": "Pick a group or the private settings:",
         "t_ai_private": "AI in private", "t_keyboard": "Bottom buttons (/clean /settings…)",
         "admins_only": "Only admins can change this",
         "saved": "Saved",
     },
+    "ru": {
+        "title": "⚙️ <b>Настройки {name}</b>",
+        "links": "🔗 Скачивание", "ai": "🤖 Болтовня (ИИ)", "pause": "☕ Перекур", "lang": "🌐 Язык",
+        "close": "✖️ Закрыть", "back": "⬅️ Назад", "private": "👤 Личные",
+        "on": "включено", "off": "выключено",
+        "s_links": "Скачивание: {v}", "s_quality": "Качество: {v}", "s_sites": "Не качает с: {v}",
+        "s_ai": "Болтовня: {v}", "s_chat": "Болтливость: {v}", "s_memes": "Реакции, гифки, мемы: {v}",
+        "s_pause": "Перекур: {v}", "s_lang": "Язык: {v}",
+        "none": "—", "working": "нет", "until": "до {t}", "until_resume": "пока не позовут",
+        "t_links": "Качать ссылки", "t_caption": "Короткая подпись к видео",
+        "sites_hint": "Чтобы не качать с какого-то сайта, скажи боту словами («не качай с инсты»). Нажми на сайт, чтобы снова качать.",
+        "sites_hint_no_ai": "Список заполняется, когда включена болтовня (ИИ): попросите бота словами. Нажми на сайт, чтобы снова качать.",
+        "not_set_up": "не настроено",
+        "ai_not_set_up": "ИИ не настроен: добавьте AI_PROVIDER, AI_API_KEY и AI_MODEL (см. docs/RENDER.md).",
+        "t_ai": "Болтать в чате", "t_memes": "Реакции, гифки, мемы",
+        "quiet": "🤫 тихий", "normal": "🙂 обычный", "chatty": "🗣 болтливый",
+        "p30": "30 мин", "p60": "1 ч", "p180": "3 ч", "pinf": "пока не позовут", "resume": "▶️ За работу",
+        "best": "макс",
+        "pick_group": "Выбери группу или личные настройки:",
+        "t_ai_private": "ИИ в личке", "t_keyboard": "Кнопки внизу (/clean /settings…)",
+        "admins_only": "Менять могут только админы",
+        "saved": "Сохранено",
+    },
 }
-LANGS = (("uk", "🇺🇦 Українська"), ("en", "🇬🇧 English"), ("ru", "🇷🇺 Русский"))
+
+
+def _langs():
+    """Every language the bot speaks, as (code, label)."""
+    try:
+        from CONFIG.LANGUAGES.language_router import language_router
+        return tuple(language_router.get_available_languages().items())
+    except Exception:
+        return (("uk", "🇺🇦 Українська"), ("en", "🇬🇧 English"), ("ru", "🇷🇺 Русский"))
+
+
+def _ai_ready():
+    try:
+        from HELPERS import ai_buddy
+        return bool(ai_buddy.ai_enabled())
+    except Exception:
+        return False
+
+
+def _ai_private_allowed(user_id):
+    try:
+        from HELPERS import ai_buddy
+        return bool(ai_buddy.ai_enabled() and ai_buddy._private_allowed(user_id))
+    except Exception:
+        return False
 
 
 # ------------------------------------------------------------------------------ helpers
@@ -72,7 +125,9 @@ def _lang(chat_id):
         code = language_router.get_user_language(chat_id)
     except Exception:
         code = getattr(Config, "DEFAULT_LANGUAGE", "en")
-    return "uk" if code in ("uk", "ua") else "en"
+    if code in ("uk", "ua"):
+        return "uk"
+    return "ru" if code == "ru" else "en"
 
 
 def _t(chat_id, key, **kw):
@@ -129,13 +184,18 @@ def _pause_text(chat_id, ui):
 def _screen_main(chat, ui):
     st = chat_settings.all_settings(chat)
     quality = _t(ui, "best") if st["quality"] == "best" else st["quality"] + "p"
-    lang_code = dict(LANGS).get(_lang_code(chat), _lang_code(chat))
+    lang_code = dict(_langs()).get(_lang_code(chat), _lang_code(chat))
+    ai_ready = _ai_ready()
+    if ai_ready:
+        ai_line = _t(ui, "s_ai", v=_onoff(ui, st["ai"])) + (f" · {_t(ui, 's_chat', v=_t(ui, st['chattiness']))}" if st["ai"] else "")
+    else:
+        ai_line = _t(ui, "s_ai", v=_t(ui, "not_set_up"))
     lines = [
         _t(ui, "title", name=_bot_name()), "",
         _t(ui, "s_links", v=_onoff(ui, st["links"])) + (f" · {_t(ui, 's_quality', v=quality)}" if st["links"] else ""),
         _t(ui, "s_sites", v=", ".join(st["skip_sites"]) or _t(ui, "none")),
-        _t(ui, "s_ai", v=_onoff(ui, st["ai"])) + (f" · {_t(ui, 's_chat', v=_t(ui, st['chattiness']))}" if st["ai"] else ""),
-        _t(ui, "s_memes", v=_onoff(ui, st["memes"])),
+        ai_line,
+    ] + ([_t(ui, "s_memes", v=_onoff(ui, st["memes"]))] if ai_ready else []) + [
         _t(ui, "s_pause", v=_pause_text(chat, ui)),
         _t(ui, "s_lang", v=lang_code),
     ]
@@ -157,11 +217,15 @@ def _screen_links(chat, ui):
     for site in st["skip_sites"][:8]:
         rows.append([Btn(f"🚫 {site} ✖️", callback_data=_cb(chat, "allow", site[:30]))])
     rows.append([Btn(_t(ui, "back"), callback_data=_cb(chat, "main"))])
-    text = f"{_t(ui, 'links')}\n\n{_t(ui, 'sites_hint')}"
+    hint = "sites_hint" if (_ai_ready() and st["ai"]) else "sites_hint_no_ai"
+    text = f"{_t(ui, 'links')}\n\n{_t(ui, hint)}"
     return text, InlineKeyboardMarkup(rows)
 
 
 def _screen_ai(chat, ui):
+    if not _ai_ready():
+        rows = [[Btn(_t(ui, "back"), callback_data=_cb(chat, "main"))]]
+        return f"{_t(ui, 'ai')}\n\n{_t(ui, 'ai_not_set_up')}", InlineKeyboardMarkup(rows)
     st = chat_settings.all_settings(chat)
     rows = [
         [Btn(f"{_check(st['ai'])} {_t(ui, 't_ai')}", callback_data=_cb(chat, "set", "ai"))],
@@ -193,7 +257,7 @@ def _lang_code(chat):
 
 def _screen_lang(chat, ui):
     current = _lang_code(chat)
-    rows = [[Btn(("• " if current == code else "") + label, callback_data=_cb(chat, "setlang", code))] for code, label in LANGS]
+    rows = [[Btn(("• " if current == code else "") + label, callback_data=_cb(chat, "setlang", code))] for code, label in _langs()]
     rows.append([Btn(_t(ui, "back"), callback_data=_cb(chat, "main"))])
     return _t(ui, "lang"), InlineKeyboardMarkup(rows)
 
@@ -223,17 +287,23 @@ def _keyboard_on(user_id):
 
 
 def _screen_private(user_id):
-    ai_private = chat_settings.get(user_id, "ai")
-    rows = [
-        [Btn(f"{_check(ai_private)} {_t(user_id, 't_ai_private')}", callback_data=_cb(user_id, "set", "ai"))],
-        [Btn(f"{_check(_keyboard_on(user_id))} {_t(user_id, 't_keyboard')}", callback_data=_cb(user_id, "kbd"))],
-        [Btn(_t(user_id, "back"), callback_data=_cb(0, "home"))],
-    ]
+    rows = []
+    if _ai_private_allowed(user_id):
+        ai_private = chat_settings.get(user_id, "ai")
+        rows.append([Btn(f"{_check(ai_private)} {_t(user_id, 't_ai_private')}", callback_data=_cb(user_id, "set", "ai"))])
+    rows.append([Btn(f"{_check(_keyboard_on(user_id))} {_t(user_id, 't_keyboard')}", callback_data=_cb(user_id, "kbd"))])
+    # Only bot admins get the list of the bot's groups behind "Back"
+    if _is_bot_admin(user_id):
+        rows.append([Btn(_t(user_id, "back"), callback_data=_cb(0, "home"))])
+    else:
+        rows.append([Btn(_t(user_id, "close"), callback_data=_cb(user_id, "close"))])
     return _t(user_id, "private"), InlineKeyboardMarkup(rows)
 
 
 def _render(app, chat, ui, screen, user_id):
     if screen == "home":
+        if not _is_bot_admin(user_id):
+            return _screen_private(user_id)
         return _screen_home(app, user_id)
     if screen == "priv":
         return _screen_private(user_id)

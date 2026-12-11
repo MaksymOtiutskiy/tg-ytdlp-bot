@@ -207,6 +207,8 @@ def user_error_text(chat_id, msg, url: str = "", use_ai: bool = True) -> str:
             logger.info(f"[USER-ERROR] AI reply failed: {e}")
     from CONFIG.messages import safe_get_messages
     phrases = getattr(safe_get_messages(chat_id), f"ERROR_{kind.upper()}_PHRASES", None) or [""]
+    if not isinstance(phrases, (list, tuple)):
+        phrases = [phrases] if not str(phrases).startswith("[") else [""]
     return random.choice(list(phrases))
 
 

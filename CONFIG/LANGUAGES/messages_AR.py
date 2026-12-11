@@ -119,7 +119,7 @@ class Messages(object):
 • <code>/mediainfo on/off</code> → معلومات الوسائط
 • <code>/nsfw on/off</code> → ضبابية المحتوى غير المناسب
 • <code>/tags</code> → عرض العلامات المحفوظة
-• <code>/sub on/off</code> → الترجمات
+• <code>/subs on/off</code> → الترجمات
 • <code>/keyboard</code> → لوحة المفاتيح (OFF/1x3/2x3)
 
 🏷️ <b>العلامات:</b>

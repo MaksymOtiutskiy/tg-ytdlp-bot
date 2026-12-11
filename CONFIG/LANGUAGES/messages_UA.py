@@ -117,9 +117,9 @@ class Messages(object):
 • <code>/format</code> → якість і формат
 • <code>/split</code> → розділити відео на частини
 • <code>/mediainfo on/off</code> → інформація про медіа
-• <code>/nsfw on/off</code> → розмиття NSFW
+• <code>/nsfw off</code> → розмивати 18+, <code>/nsfw on</code> → без розмиття
 • <code>/tags</code> → перегляд збережених тегів
-• <code>/sub on/off</code> → субтитри
+• <code>/subs on/off</code> → субтитри
 • <code>/keyboard</code> → клавіатура (OFF/1x3/2x3)
 
 🏷️ <b>Теги:</b>
@@ -139,6 +139,15 @@ class Messages(object):
 • <code>/list URL</code> → список доступних форматів
 • <code>/mediainfo on/off</code> → увімк./вимк. медіаінфо
 • <code>/proxy on/off</code> → увімкнути/вимкнути проксі для всіх завантажень
+
+👥 <b>У групі:</b>
+• <code>/menu</code> → налаштування бота (скачування, балачки, пауза, мова)
+• <code>/pause 30</code> / <code>/resume</code> → пауза в скачуванні
+• <code>/stop</code> → зупинити чергу
+• <code>/links on/off</code> → посилання тут качаються / тільки балачки (адміни)
+• <code>/catchup</code> → докачати пропущені посилання (адміни)
+
+🤖 <b>Балачки (ШІ):</b> якщо власник підключив ШІ, бот спілкується в групі як учасник чату. Звертайтесь до нього словами: попросити паузу, не качати якийсь сайт тощо. Увімкнути чи вимкнути: <code>/menu</code>.
 
 📊 <b>Інформація:</b>
 • <code>/usage</code> → історія завантажень
@@ -1627,7 +1636,7 @@ class Messages(object):
     ARGS_ERROR_SENDING_TIMEOUT_MSG = "Помилка надсилання повідомлення про тайм-аут: {error}"
 
     # Language selection messages
-    LANG_SELECTION_MSG = "🌍 <b>Оберіть мову</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇺🇦 Українська"
+    LANG_SELECTION_MSG = "🌍 <b>Оберіть мову</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇨🇳 中文\n🇯🇵 日本語\n🇺🇦 Українська"
     LANG_CHANGED_MSG = "✅ Мову змінено на {lang_name}"
     LANG_ERROR_MSG = "❌ Помилка зміни мови"
     LANG_CLOSED_MSG = "Вибір мови закрито"
@@ -2244,3 +2253,10 @@ class Messages(object):
                            "😤 Сайт сьогодні жадібний на це відео. Киньте ще раз трохи згодом або інше посилання."]
     ERROR_OTHER_PHRASES = ["⚠️ Це відео не піддалося. Киньте ще раз за хвилину або інше посилання, спробую знову.",
                            "😬 З цим відео щось не склалось. Спробуйте ще раз трохи згодом."]
+
+    # Added by the UI review: keys the code uses
+    LANG_INVALID_ARGUMENT_MSG = "❌ Невідомий код мови. Доступні: en, uk, ru, ar, in, zh, ja"
+    RATE_LIMIT_EXCEEDED_MSG = "⏳ Забагато запитів. Зачекайте трохи."
+    GROUP_LINKS_ADMIN_ONLY_MSG = "⛔ Вмикати й вимикати скачування можуть тільки адміни."
+    NSFW_STATUS_BLURRED_MSG = "розмивається"
+    NSFW_STATUS_NOT_BLURRED_MSG = "не розмивається"

@@ -117,9 +117,9 @@ Use <code>/img URL</code> to download images/photos/albums from many platforms.
 • <code>/format</code> → quality & format
 • <code>/split</code> → split video into parts
 • <code>/mediainfo on/off</code> → media info
-• <code>/nsfw on/off</code> → NSFW blur
+• <code>/nsfw off</code> → blur 18+, <code>/nsfw on</code> → no blur
 • <code>/tags</code> → view saved tags
-• <code>/sub on/off</code> → subtitles
+• <code>/subs on/off</code> → subtitles
 • <code>/keyboard</code> → keyboard (OFF/1x3/2x3)
 
 🏷️ <b>Tags:</b>
@@ -139,6 +139,15 @@ Use <code>/img URL</code> to download images/photos/albums from many platforms.
 • <code>/list URL</code> → список доступных форматов
 • <code>/mediainfo on/off</code> → on/off media info
 • <code>/proxy on/off</code> → enable/disable proxy for all downloads
+
+👥 <b>In a group:</b>
+• <code>/menu</code> → bot settings (downloads, chat, pause, language)
+• <code>/pause 30</code> / <code>/resume</code> → pause downloads
+• <code>/stop</code> → stop the queue
+• <code>/links on/off</code> → download links here / chat only (admins)
+• <code>/catchup</code> → fetch missed links (admins)
+
+🤖 <b>Chat (AI):</b> if the owner set up the AI, the bot talks in the group like a member. Ask it in words: pause, skip a site and so on. Turn it on or off: <code>/menu</code>.
 
 📊 <b>Info:</b>
 • <code>/usage</code> → download history
@@ -2240,3 +2249,10 @@ Use:
     ERROR_REMOVED_PHRASES = ["🚫 Looks like the video was removed or blocked. Got another link?"]
     ERROR_LOGIN_PHRASES = ["😅 The site won't hand this one over right now. Try again in an hour; other links work fine."]
     ERROR_OTHER_PHRASES = ["⚠️ This one didn't work out. Send it again in a minute or try another link."]
+
+    # Added by the UI review: keys the code uses
+    LANG_INVALID_ARGUMENT_MSG = "❌ Unknown language code. Available: en, uk, ru, ar, in, zh, ja"
+    RATE_LIMIT_EXCEEDED_MSG = "⏳ Too many requests. Please wait a moment."
+    GROUP_LINKS_ADMIN_ONLY_MSG = "⛔ Only admins can turn downloads on or off."
+    NSFW_STATUS_BLURRED_MSG = "blurred"
+    NSFW_STATUS_NOT_BLURRED_MSG = "not blurred"

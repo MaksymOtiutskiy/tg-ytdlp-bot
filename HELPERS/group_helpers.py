@@ -389,7 +389,7 @@ def links_command(app, message):
     arg = parts[1].lower() if len(parts) > 1 else ""
     if arg in ("on", "off", "вкл", "викл", "выкл"):
         if sender is None or int(sender.id) not in getattr(Config, "ADMIN", []):
-            safe_send_message(chat_id, getattr(messages, "CATCHUP_ADMIN_ONLY_MSG", "Admins only."), message=message)
+            safe_send_message(chat_id, messages.GROUP_LINKS_ADMIN_ONLY_MSG, message=message)
             return
         set_links(chat_id, arg in ("on", "вкл"))
     if links_enabled(chat_id):

@@ -117,9 +117,9 @@ Use <code>/img URL</code> to download images/photos/albums from many platforms.
 • <code>/format</code> → quality & format
 • <code>/split</code> → split video into parts
 • <code>/mediainfo on/off</code> → media info
-• <code>/nsfw on/off</code> → NSFW blur
+• <code>/nsfw off</code> → blur 18+, <code>/nsfw on</code> → no blur
 • <code>/tags</code> → view saved tags
-• <code>/sub on/off</code> → subtitles
+• <code>/subs on/off</code> → subtitles
 • <code>/keyboard</code> → keyboard (OFF/1x3/2x3)
 
 🏷️ <b>Tags:</b>
@@ -153,7 +153,7 @@ Use <code>/img URL</code> to download images/photos/albums from many platforms.
 👨‍💻 <i>Developer:</i> @upekshaip
 🤝 <i>Contributor:</i> @IIlIlIlIIIlllIIlIIlIllIIllIlIIIl
 </blockquote>
-    "
+    """
     
     # Version 1.0.0 - Добавлен SAVE_AS_COOKIE_HINT для подсказки по /save_as_cookie
     SAVE_AS_COOKIE_HINT = (
@@ -265,7 +265,7 @@ You can add my bots to your group to unblock free 🔞<b>NSFW</b> and to double 
 Contact me if you want me to allow your group to use my bots @iilililiiillliiliililliilliliiil
 ————————————
 💡<b>TIP:</b> <blockquote>You can chip in money with any amount of your friends (for example 100 people) and made 1 purchase for whole group - ALL GROUP MEMBERS WILL HAVE FULL UNLIMITED ACCESS to all bots functions in that group for just <b>0.05$</b></blockquote>
-    "
+    """
     
     # NSFW Command Messages
     NSFW_ON_MSG = """
@@ -1436,8 +1436,7 @@ Use:
     SKIPPING_UNSUPPORTED_FILE_TYPE_MSG = "Skipping unsupported file type in playlist at index {index}"
     FFMPEG_NOT_FOUND_MSG = "❌ FFmpeg not found. Please install FFmpeg."
     CONVERSION_TO_MP4_FAILED_MSG = "❌ Conversion to MP4 failed: {error}"
-    EMBEDDING_SUBTITLES_WARNING_MSG = "⚠️ Embedding subtitles may take a long time (up to 1 min per 1 min of video)!
-🔥 Starting to burn subtitles..."
+    EMBEDDING_SUBTITLES_WARNING_MSG = "⚠️ Embedding subtitles may take a long time (up to 1 min per 1 min of video)!\n🔥 Starting to burn subtitles..."
     SUBTITLES_CANNOT_EMBED_LIMITS_MSG = "ℹ️ Subtitles cannot be embedded due to limits (quality/duration/size)"
     SUBTITLES_NOT_AVAILABLE_LANGUAGE_MSG = "ℹ️ Subtitles are not available for the selected language"
     ERROR_SENDING_VIDEO_MSG = "❌ Error sending video: {error}"

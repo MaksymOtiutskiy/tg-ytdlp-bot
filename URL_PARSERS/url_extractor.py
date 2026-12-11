@@ -1084,7 +1084,7 @@ def url_distractor(app, message):
                 messages = safe_get_messages(user_id)
                 safe_send_message(
                     user_id,
-                    rate_limit_msg or messages.RATE_LIMIT_EXCEEDED_MSG if hasattr(messages, 'RATE_LIMIT_EXCEEDED_MSG') else "Rate limit exceeded. Please wait.",
+                    rate_limit_msg or messages.RATE_LIMIT_EXCEEDED_MSG,
                     message=message
                 )
                 return

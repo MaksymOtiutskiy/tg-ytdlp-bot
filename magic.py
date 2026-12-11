@@ -224,12 +224,6 @@ def _is_allowed_group(message):
     try:
         gid = int(getattr(message.chat, 'id', 0))
         allowed = gid in _allowed_groups
-        try:
-            # Explicit log once per check
-            from HELPERS.logger import logger
-            logger.info(messages.MAGIC_ALLOWED_GROUP_CHECK_LOG_MSG.format(chat_id=gid, allowed=allowed, list=list(_allowed_groups)))
-        except Exception:
-            pass
         return allowed
     except Exception:
         return False

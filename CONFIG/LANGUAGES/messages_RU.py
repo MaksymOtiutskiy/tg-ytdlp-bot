@@ -117,9 +117,9 @@ class Messages(object):
 • <code>/format</code> → качество и формат
 • <code>/split</code> → разделить видео на части
 • <code>/mediainfo on/off</code> → информация о медиа
-• <code>/nsfw on/off</code> → размытие NSFW
+• <code>/nsfw off</code> → размывать 18+, <code>/nsfw on</code> → без размытия
 • <code>/tags</code> → просмотр сохранённых тегов
-• <code>/sub on/off</code> → субтитры
+• <code>/subs on/off</code> → субтитры
 • <code>/keyboard</code> → клавиатура (OFF/1x3/2x3)
 
 🏷️ <b>Теги:</b>
@@ -139,6 +139,15 @@ class Messages(object):
 • <code>/list URL</code> → список доступных форматов
 • <code>/mediainfo on/off</code> → вкл/выкл медиаинфо
 • <code>/proxy on/off</code> → включить/выключить прокси для всех загрузок
+
+👥 <b>В группе:</b>
+• <code>/menu</code> → настройки бота (скачивание, болтовня, пауза, язык)
+• <code>/pause 30</code> / <code>/resume</code> → пауза в скачивании
+• <code>/stop</code> → остановить очередь
+• <code>/links on/off</code> → ссылки здесь качаются / только болтовня (админы)
+• <code>/catchup</code> → докачать пропущенные ссылки (админы)
+
+🤖 <b>Болтовня (ИИ):</b> если владелец подключил ИИ, бот общается в группе как участник чата. Обращайтесь к нему словами: попросить паузу, не качать какой-то сайт и т. д. Включить или выключить: <code>/menu</code>.
 
 📊 <b>Информация:</b>
 • <code>/usage</code> → история загрузок
@@ -1627,7 +1636,7 @@ class Messages(object):
     ARGS_ERROR_SENDING_TIMEOUT_MSG = "Ошибка отправки сообщения о таймауте: {error}"
     
     # Language selection messages
-    LANG_SELECTION_MSG = "🌍 <b>Выберите язык</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇺🇦 Українська"
+    LANG_SELECTION_MSG = "🌍 <b>Выберите язык</b>\n\n🇺🇸 English\n🇷🇺 Русский\n🇸🇦 العربية\n🇮🇳 हिन्दी\n🇨🇳 中文\n🇯🇵 日本語\n🇺🇦 Українська"
     LANG_CHANGED_MSG = "✅ Язык изменен на {lang_name}"
     LANG_ERROR_MSG = "❌ Ошибка изменения языка"
     LANG_CLOSED_MSG = "Выбор языка закрыт"
@@ -2242,3 +2251,10 @@ class Messages(object):
     ERROR_LOGIN_PHRASES = ["😅 Этот ролик сайт мне сейчас не отдаёт. Попробуйте через часок, а остальные ссылки кидайте, качаю.",
                            "🙈 Упёрлись и не отдают именно это видео. Попробую позже, остальное качаю как обычно."]
     ERROR_OTHER_PHRASES = ["⚠️ Это видео не поддалось. Киньте ещё раз через минуту или другую ссылку, попробую снова."]
+
+    # Added by the UI review: keys the code uses
+    LANG_INVALID_ARGUMENT_MSG = "❌ Неизвестный код языка. Доступны: en, uk, ru, ar, in, zh, ja"
+    RATE_LIMIT_EXCEEDED_MSG = "⏳ Слишком много запросов. Подождите немного."
+    GROUP_LINKS_ADMIN_ONLY_MSG = "⛔ Включать и выключать скачивание могут только админы."
+    NSFW_STATUS_BLURRED_MSG = "размывается"
+    NSFW_STATUS_NOT_BLURRED_MSG = "не размывается"

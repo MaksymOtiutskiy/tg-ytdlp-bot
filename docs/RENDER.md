@@ -49,7 +49,7 @@ Minimal set for Render with the AI buddy: `API_ID`, `API_HASH`, `BOT_TOKEN`, `BO
 | `DASHBOARD_ENABLED` | no | `1` to also run the web dashboard in light mode (uses ~100 MB more RAM) |
 | `NSFW_AI` | no | `auto` (default): a downloaded video is blurred (spoiler) when the platform marked it adult (age limit 18, Reddit over 18, X sensitive media) or when the vision model sees nudity in its frames; the frame check runs when pictures have their own key (`GEMINI_API_KEY`), adds about 3 s per video; `on` forces it, `off` keeps only the platform marks and the word lists. `/nsfw` in a chat turns the blur off there |
 | `BOT_STATUS` | no | `on` (default): the bot's profile description starts with 🟢 online (🟡 when the standby took over) and 😴 resting after a clean stop; `BOT_STATUS_ONLINE` / `BOT_STATUS_RESTING` change the words |
-| `AUTO_INSTALL` | no | `1` (default): the AI client library of your provider and the agent's sandbox runtime are installed on first use; `0` = install `requirements-optional.txt` yourself |
+| `AUTO_INSTALL` | no | `1` (default): the AI client library of your provider (openai / anthropic), voice replies (edge-tts), the Google Docs login (google-auth) and the agent's sandbox runtime (wasmtime) are installed on first use; `0` = install `requirements-optional.txt` yourself |
 | `CFG_<NAME>` | no | override any `Config` attribute with a Python literal, e.g. `CFG_MAX_PLAYLIST_COUNT=20` |
 
 ## Settings menu: `/menu`
@@ -78,7 +78,7 @@ messages by id right before the command. A thumbnail with quality buttons does n
 
 ## Smoke break: `/pause`, `/resume`
 
-`/pause` stops downloading links in the group until `/resume`; `/pause 30`, `/pause 2h`, `/pause 1d` for a while.
+`/pause` stops downloading links in the group until `/resume`; `/pause 30`, `/pause 2h`, `/pause 1d` for a while (`CFG_PAUSE_DEFAULT_MINUTES=60` gives a bare `/pause` a length).
 With the AI buddy you can also just say it in chat ("Bob, go have a smoke", "back to work"): it pauses or
 resumes itself and stays quiet on the break unless addressed directly. Without a time it takes `AI_PAUSE_DEFAULT_MINUTES`
 (30) and comes back by itself. Links sent during a break get a 😴 reaction, so people see the bot is resting, not broken.
@@ -86,7 +86,7 @@ The pause survives restarts with `DATABASE_URL`. Explicit commands like `/catchu
 
 ## Only chat: `/links off`, `/links on`
 
-When another bot downloads links in the group, `/links off` (admins) makes this one ignore links and only chat;
+When another bot downloads links in the group, `/links off` (bot admins: `OWNER_ID` / `ADMIN_IDS`; in `/menu` group admins can too) makes this one ignore links and only chat;
 `/links on` turns downloads back on, `/links` shows the state. Kept in the database with `DATABASE_URL`.
 
 ## AI buddy in groups (optional)
@@ -208,6 +208,14 @@ there is no default provider. In allowed groups it:
 | `GIPHY_API_KEY`, `GIPHY_RATING` | GIF search (developers.giphy.com, API key, not SDK); rating `g`/`pg`/`pg-13`/`r` (default `r`) |
 | `IMGFLIP_API_KEY` | captioned memes (imgflip.com/api, free account) |
 | `AI_ENABLED` | `0` switches it off without removing the key |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | used when `AI_API_KEY` is empty (the SDKs' own variable names) |
+| `AI_EXTRA_PROMPT` | extra notes about the chat added to the persona's instructions |
+| `AI_MAX_TOKENS` | `2000`: answer length limit for agent and long answers (chat replies use `AI_CHAT_MAX_TOKENS`) |
+| `AI_TOOL_STEPS` | `2`: model calls per answer when it looks up the bot's commands |
+| `AI_NOTES_MAX` | `30`: notes the persona keeps about its own character |
+| `AI_LEARN_MAX_STYLES` | `60`: phrasing habits kept per chat (the rarest are dropped) |
+| `AI_STICKER_COOLDOWN` | `4`: a sticker sent within the last N stickers is less likely to be picked again |
+| `AGENT_PY_MEMORY_MB` | memory limit of the agent's Python sandbox: `256`, or `96` with `LOW_MEMORY=1` |
 | `CAPTION_EDITOR` | `1`: in private chats a text reply to a video re-sends it with that text as the caption (upstream behaviour); default off, a reply is a remark the persona reads |
 
 Keep a character built from real chats out of git. The prompts in `HELPERS/ai_prompts.py` only say how to
@@ -247,7 +255,7 @@ as if it was typed. In private chats with the persona (`AI_PRIVATE_USERS`) voice
 
 The persona can answer with a voice message (`[[voice ...]]`) or a round video message (`[[circle ...]]`),
 and the agent can voice a long text. Speech comes from [edge-tts](https://pypi.org/project/edge-tts/)
-(free, no key, in `requirements.txt`) or any OpenAI-compatible `/audio/speech` API. ffmpeg makes the
+(free, no key; installed on first use from `requirements-optional.txt`, already in the Docker image) or any OpenAI-compatible `/audio/speech` API. ffmpeg makes the
 Opus voice and the 384×384 circle (the bot's profile photo with a sound wave).
 
 | Variable | Meaning |

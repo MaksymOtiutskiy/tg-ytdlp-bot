@@ -118,7 +118,7 @@ class Messages(object):
 • <code>/mediainfo on/off</code> → メディア情報
 • <code>/nsfw on/off</code> → NSFWブラー
 • <code>/tags</code> → 保存されたタグを表示
-• <code>/sub on/off</code> → 字幕
+• <code>/subs on/off</code> → 字幕
 • <code>/keyboard</code> → キーボード (OFF/1x3/2x3)
 
 🏷️ <b>タグ:</b>
@@ -152,7 +152,7 @@ class Messages(object):
 👨‍💻 <i>開発者:</i> @upekshaip
 🤝 <i>貢献者:</i> @IIlIlIlIIIlllIIlIIlIllIIllIlIIIl
 </blockquote>
-    "
+    """
     
     # Version 1.0.0 - Added SAVE_AS_COOKIE_HINT for hint on /save_as_cookie
     SAVE_AS_COOKIE_HINT = (
@@ -168,7 +168,7 @@ class Messages(object):
         ".youtube.com  TRUE  /  FALSE  222  ST-xxxxx  session_logininfo=BBB\n"
         ".youtube.com  TRUE  /  FALSE  33333  ST-xxxxx  session_logininfo=CCC\n"
         "</pre>\n"
-        "<blockquote>""
+        "<blockquote>"
         "<b><u>手順:</u></b>\n"
         "https://t.me/tg_ytdlp/203 \n"
         "https://t.me/tg_ytdlp/214 "
