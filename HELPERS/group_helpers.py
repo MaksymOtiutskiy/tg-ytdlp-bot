@@ -9,6 +9,7 @@ Helpers for group-chat behaviour and resource limits.
 """
 
 import functools
+import os
 import threading
 from contextlib import contextmanager
 from urllib.parse import urlparse
@@ -388,7 +389,7 @@ def links_command(app, message):
     parts = (message.text or "").split()
     arg = parts[1].lower() if len(parts) > 1 else ""
     if arg in ("on", "off", "вкл", "викл", "выкл"):
-        if sender is None or int(sender.id) not in getattr(Config, "ADMIN", []):
+        if not may_change_settings(app, message, strict=True):
             safe_send_message(chat_id, messages.GROUP_LINKS_ADMIN_ONLY_MSG, message=message)
             return
         set_links(chat_id, arg in ("on", "вкл"))
@@ -397,3 +398,37 @@ def links_command(app, message):
     else:
         text = getattr(messages, "GROUP_LINKS_OFF_MSG", "🔕 Links are not downloaded here, the bot only chats. /links on to turn it back.")
     safe_send_message(chat_id, text, message=message)
+
+
+# ---------------------------------------------------------------------------
+# Who may change the bot's settings in a group (GROUP_SETTINGS_BY, chosen in /setup):
+#   "all" (default)  anyone may /pause, /resume, /nsfw; /links stays with the bot's admins
+#   "admins"         only the bot's admins and the group's own admins
+# ---------------------------------------------------------------------------
+
+def settings_rule() -> str:
+    value = str(getattr(Config, "GROUP_SETTINGS_BY", None) or os.environ.get("GROUP_SETTINGS_BY") or "all")
+    return "admins" if value.strip().lower() in ("admins", "admin", "admins_only") else "all"
+
+
+def is_group_admin(app, chat_id, user_id) -> bool:
+    try:
+        from pyrogram import enums
+        status = app.get_chat_member(chat_id, user_id).status
+        return status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+    except Exception:
+        return False
+
+
+def may_change_settings(app, message, strict=False) -> bool:
+    """strict: a setting only admins change even under "all" (/links)."""
+    user = getattr(message, "from_user", None)
+    if user is None:  # anonymous group admin posting as the group
+        return getattr(getattr(message, "sender_chat", None), "id", None) == message.chat.id
+    if int(user.id) in (getattr(Config, "ADMIN", None) or []):
+        return True
+    if strict and settings_rule() == "all":
+        return False
+    if settings_rule() == "all":
+        return True
+    return is_group_admin(app, message.chat.id, user.id)

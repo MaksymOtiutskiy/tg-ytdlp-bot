@@ -104,7 +104,8 @@ Copy `.env.local.example` to `.env.local` and fill in:
 | `ALLOWED_GROUP` | the groups it serves (`-100…`) |
 | `DATABASE_URL` | MongoDB, recommended (free Atlas M0 works) |
 
-For the chat member add `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` (and `AI_BASE_URL` for non-OpenAI
+Only the Telegram credentials are required. Everything else can be set in Telegram itself (next
+section), or here: for the chat member add `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` (and `AI_BASE_URL` for non-OpenAI
 providers). Nice extras: `AI_PERSONA_DOC` (its character in a Google Doc), `GEMINI_API_KEY` (pictures
 and voice), `GIPHY_API_KEY`, `IMGFLIP_API_KEY`. Every option is in **[docs/RENDER.md](docs/RENDER.md)**.
 
@@ -126,6 +127,23 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements.txt
 🐧 **Linux:** `pip install -r requirements.txt`, export the variables, `python magic.py`.
 
 ☁️ **Cloud:** any Docker host. A free 512 MB web service is enough with `LIGHT_MODE=1`.
+
+### 4. Set it up in Telegram: `/setup`
+The bot asks, you answer: language, groups, AI provider and key (it checks that the model answers),
+picture and voice key, a smarter model for direct questions, its name and character (text, a `.txt` file
+or a Google Doc), voice notes, NSFW blur, the online status, who may change settings in a group, and
+command hints. Anything can be skipped.
+
+- **First use:** the bot offers the setup the first time its owner writes to it (and once after start).
+- **No `OWNER_ID` set?** At start the bot writes a one-time code to its log; send `/setup <code>` in a
+  private chat to become the owner. Only someone who sees the server's log can claim the bot.
+- **Groups:** add the bot to a group and send `/setup` there; it serves that group from then on.
+- **Later:** `/setup` again opens a menu of sections (or resets everything). The command is hidden from
+  the command list and silent for everyone but the bot's admins.
+
+Answers win over `.env.local` and are kept in `users/bot_settings.json` and in MongoDB (`DATABASE_URL`),
+so a cloud host keeps them across restarts. Keys you send are deleted from the chat right away and only
+ever shown masked.
 
 ### 🏠 + ☁️ Failover
 Run it at home with `BOT_ROLE=primary` and in the cloud with `BOT_ROLE=standby`, same `DATABASE_URL`.
@@ -162,6 +180,8 @@ Private chats keep the full downloader toolbox (`/format`, `/audio`, `/subs`, `/
 - Nothing personal is collected for training; profiles cover only how people talk and joke.
 - What someone shares in private stays in that conversation.
 - Cookies never go to the database; logs mask tokens and passwords.
+- Keys given in `/setup` are deleted from the chat at once and stored only in your own database and
+  `users/bot_settings.json` (git-ignored); prefer `.env.local` if you do not want them in the database.
 - `.env.local`, cookies, the persona file and service-account keys are git-ignored.
 
 ---

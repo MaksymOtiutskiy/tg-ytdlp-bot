@@ -157,3 +157,10 @@ for _name, _default in (("AI_TEMPERATURE", 0.7), ("AI_COMMENT_PROBABILITY", 0.3)
 Config.AI_ENABLED = _bool("AI_ENABLED", getattr(Config, "AI_ENABLED", True))
 Config.CAPTION_EDITOR = _bool("CAPTION_EDITOR", getattr(Config, "CAPTION_EDITOR", False))
 Config.STT_REPLY = _bool("STT_REPLY", getattr(Config, "STT_REPLY", True))
+
+# --- What the owner set in Telegram with /setup (HELPERS/bot_settings.py) wins over the above ---------
+try:
+    from HELPERS import bot_settings as _bot_settings
+    _bot_settings.apply()
+except Exception as _e:  # never stop the bot from starting
+    print(f"⚠️ /setup settings not loaded: {_e}")

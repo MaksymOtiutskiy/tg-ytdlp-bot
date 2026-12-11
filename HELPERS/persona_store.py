@@ -3,6 +3,7 @@ The AI buddy's character ("persona") as one shared document the owners edit, and
 appends to when its character changes.
 
 Sources, first that works:
+0. The text the owner sent in the /setup wizard (AI_PERSONA_TEXT, kept by HELPERS/bot_settings.py).
 1. Google Docs via a service account: AI_PERSONA_DOC (document URL or id) + the service account key
    in GOOGLE_SERVICE_ACCOUNT_JSON (JSON text) or a file (GOOGLE_SERVICE_ACCOUNT_FILE, or the Render
    secret file /etc/secrets/google_service_account.json). Read and write: new traits are appended to
@@ -118,6 +119,9 @@ def _doc_append(doc_id, text):
 # ---------------------------------------------------------------------------
 
 def _read_source():
+    text = _cfg("AI_PERSONA_TEXT")  # written by the owner in the /setup wizard
+    if text:
+        return str(text), "setup"
     doc_id = _doc_id()
     if doc_id:
         try:

@@ -959,6 +959,11 @@ def _send_poll(app, chat_id, arg, thread_id=None):
               own=True)
 
 
+def _may_change(app, message) -> bool:
+    from HELPERS.group_helpers import may_change_settings
+    return may_change_settings(app, message)
+
+
 def _run_actions(app, message, actions):
     """Do what the model asked; returns the markers that did not go out (media that could not be sent, and
     reactions / media dropped because memes are off in this chat)."""
@@ -988,6 +993,8 @@ def _run_actions(app, message, actions):
                 if not sent and not _send_gif(app, chat_id, reply_to=message.id, thread_id=thread_id,
                                               query=(arg or "meme").split("|")[0].strip() or "meme"):
                     failed.append(name)  # bad template or text, and no GIF on the same topic either
+            elif name in ("pause", "resume", "skip_site", "allow_site") and chat_id < 0 and not _may_change(app, message):
+                logger.info(f"[AI] {chat_id} {name} ignored: only admins change settings here")
             elif name == "pause":
                 from HELPERS.group_helpers import pause_group
                 minutes = re.sub(r"\D", "", arg or "")

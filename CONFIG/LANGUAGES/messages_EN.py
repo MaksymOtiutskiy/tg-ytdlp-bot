@@ -2254,5 +2254,6 @@ Use:
     LANG_INVALID_ARGUMENT_MSG = "❌ Unknown language code. Available: en, uk, ru, ar, in, zh, ja"
     RATE_LIMIT_EXCEEDED_MSG = "⏳ Too many requests. Please wait a moment."
     GROUP_LINKS_ADMIN_ONLY_MSG = "⛔ Only admins can turn downloads on or off."
+    GROUP_SETTINGS_ADMINS_ONLY_MSG = "⛔ Only admins change the bot's settings here."
     NSFW_STATUS_BLURRED_MSG = "blurred"
     NSFW_STATUS_NOT_BLURRED_MSG = "not blurred"

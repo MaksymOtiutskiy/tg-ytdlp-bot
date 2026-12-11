@@ -37,6 +37,17 @@ def _texts():
     return os.environ.get("BOT_STATUS_ONLINE") or online, os.environ.get("BOT_STATUS_RESTING") or resting
 
 
+def clear(app):
+    """Take the status off the description (BOT_STATUS turned off)."""
+    try:
+        from pyrogram.raw import functions
+        info = app.invoke(functions.bots.GetBotInfo(lang_code=""))
+        about = _PREFIX.sub("", getattr(info, "about", "") or "").strip()
+        app.invoke(functions.bots.SetBotInfo(lang_code="", about=about))
+    except Exception as e:
+        logger.debug(f"[STATUS] not cleared: {e}")
+
+
 def _set(app, status: str):
     if not enabled():
         return

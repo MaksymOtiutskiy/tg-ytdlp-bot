@@ -2256,5 +2256,6 @@ class Messages(object):
     LANG_INVALID_ARGUMENT_MSG = "❌ Неизвестный код языка. Доступны: en, uk, ru, ar, in, zh, ja"
     RATE_LIMIT_EXCEEDED_MSG = "⏳ Слишком много запросов. Подождите немного."
     GROUP_LINKS_ADMIN_ONLY_MSG = "⛔ Включать и выключать скачивание могут только админы."
+    GROUP_SETTINGS_ADMINS_ONLY_MSG = "⛔ Настройки бота здесь меняют только админы."
     NSFW_STATUS_BLURRED_MSG = "размывается"
     NSFW_STATUS_NOT_BLURRED_MSG = "не размывается"

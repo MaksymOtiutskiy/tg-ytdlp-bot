@@ -50,7 +50,23 @@ Minimal set for Render with the AI buddy: `API_ID`, `API_HASH`, `BOT_TOKEN`, `BO
 | `NSFW_AI` | no | `auto` (default): a downloaded video is blurred (spoiler) when the platform marked it adult (age limit 18, Reddit over 18, X sensitive media) or when the vision model sees nudity in its frames; the frame check runs when pictures have their own key (`GEMINI_API_KEY`), adds about 3 s per video; `on` forces it, `off` keeps only the platform marks and the word lists. `/nsfw` in a chat turns the blur off there |
 | `BOT_STATUS` | no | `on` (default): the bot's profile description starts with 🟢 online (🟡 when the standby took over) and 😴 resting after a clean stop; `BOT_STATUS_ONLINE` / `BOT_STATUS_RESTING` change the words |
 | `AUTO_INSTALL` | no | `1` (default): the AI client library of your provider (openai / anthropic), voice replies (edge-tts), the Google Docs login (google-auth) and the agent's sandbox runtime (wasmtime) are installed on first use; `0` = install `requirements-optional.txt` yourself |
+| `AI_VOICE` | no | `on` (default) / `off`: voice notes from the persona at all (also in `/setup`) |
+| `GROUP_SETTINGS_BY` | no | `all` (default): anyone in a group may `/pause`, `/resume`, `/nsfw` (`/links` stays with the bot's admins); `admins`: only the bot's admins and the group's admins, also for asking the AI in words |
+| `BOT_COMMANDS` | no | `on`: at start the bot sets the command hints Telegram shows on "/" from `TXT/commands.txt`; `off` removes them; unset leaves them as set in BotFather |
+| `AI_PERSONA_TEXT` | no | the persona's character as plain text (normally sent in `/setup`); wins over `AI_PERSONA_DOC` and the persona file |
 | `CFG_<NAME>` | no | override any `Config` attribute with a Python literal, e.g. `CFG_MAX_PLAYLIST_COUNT=20` |
+
+## First setup in Telegram: `/setup`
+
+The owner can set most of the above in Telegram: `/setup` in a private chat asks the questions one by one
+(language, groups, AI provider, key and model with a live check, Gemini key, NVIDIA key, persona name and
+character, voice, NSFW blur, status, group permissions, command hints). The bot offers it the first time the
+owner writes and once after a start. Without `OWNER_ID`/`ADMIN_IDS` it writes a one-time code to the log at
+start: `/setup <code>` in private makes the sender the owner. `/setup` in a group adds that group.
+
+The answers are kept in `users/bot_settings.json` and in MongoDB (key `bot_settings`), so they survive a
+restart of a cloud instance, and they win over the environment variables. Keys sent in the chat are deleted
+right away and shown masked. `/setup` → "Reset everything" goes back to the environment.
 
 ## Settings menu: `/menu`
 

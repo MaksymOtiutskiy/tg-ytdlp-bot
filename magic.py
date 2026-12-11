@@ -216,22 +216,35 @@ def _wrap_group(fn):
         return fn(app, message)
     return _inner
 
-# Register group equivalents where applicable
-_allowed_groups = tuple(getattr(Config, 'ALLOWED_GROUP', []))
+# /setup: the owner's first setup in Telegram (hidden command, runs before every other handler)
+from HELPERS import setup_wizard
+setup_wizard.register(app)
 
+# Register group equivalents where applicable. Always registered and checked against the live list,
+# so a group added later with /setup works without a restart.
 def _is_allowed_group(message):
-    messages = safe_get_messages(None)
     try:
         gid = int(getattr(message.chat, 'id', 0))
-        allowed = gid in _allowed_groups
-        return allowed
+        return gid in (getattr(Config, 'ALLOWED_GROUP', None) or [])
     except Exception:
         return False
 
-if _allowed_groups:
+
+def _settings_guard(fn):
+    """GROUP_SETTINGS_BY=admins (chosen in /setup): only admins change the bot's settings in a group."""
+    def _inner(a, m):
+        from HELPERS.group_helpers import may_change_settings
+        if not may_change_settings(a, m):
+            safe_send_message(m.chat.id, safe_get_messages(m.chat.id).GROUP_SETTINGS_ADMINS_ONLY_MSG, message=m)
+            return None
+        return fn(a, m)
+    return _inner
+
+
+if True:
     app.on_message(filters.group & filters.command("img"))(_wrap_group(lambda a, m: image_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command("mediainfo"))(_wrap_group(lambda a, m: mediainfo_command(a, m) if _is_allowed_group(m) else None))
-    app.on_message(filters.group & filters.command("nsfw"))(_wrap_group(lambda a, m: nsfw_command(a, m) if _is_allowed_group(m) else None))
+    app.on_message(filters.group & filters.command("nsfw"))(_wrap_group(lambda a, m: _settings_guard(nsfw_command)(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command("proxy"))(_wrap_group(lambda a, m: proxy_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command("settings"))(_wrap_group(lambda a, m: settings_command(a, m) if _is_allowed_group(m) else None))
     app.on_message(filters.group & filters.command("format"))(_wrap_group(lambda a, m: set_format(a, m) if _is_allowed_group(m) else None))
@@ -264,7 +277,7 @@ if _allowed_groups:
     # /links on|off: download links in the group or only chat
     from HELPERS.group_helpers import links_command
     app.on_message(filters.group & filters.command("links"))(_wrap_group(lambda a, m: links_command(a, m) if _is_allowed_group(m) else None))
-    app.on_message(filters.group & filters.command(["pause", "resume"]))(_wrap_group(lambda a, m: pause_command(a, m) if _is_allowed_group(m) else None))
+    app.on_message(filters.group & filters.command(["pause", "resume"]))(_wrap_group(lambda a, m: _settings_guard(pause_command)(a, m) if _is_allowed_group(m) else None))
 
     # Text/url handler in allowed groups (topic-aware)
     # Text/url handler in allowed groups (topic-aware) including mentions
@@ -414,7 +427,7 @@ def _vid_handler(app, message):
 
 # Register /vid in private and allowed groups
 app.on_message(filters.command("vid") & filters.private)(_vid_handler)
-if _allowed_groups:
+if True:
     app.on_message(filters.group & filters.command("vid"))(_wrap_group(lambda a, m: _vid_handler(a, m) if _is_allowed_group(m) else None))
 
 # Help close handler for /vid
@@ -521,6 +534,11 @@ def _become_leader_state():
     """Failover: fresh settings and video cache from the database before taking over."""
     from HELPERS import state_store
     state_store.set_writer(True)
+    try:
+        from HELPERS import bot_settings
+        bot_settings.reload_from_db()
+    except Exception as e:
+        print(f"⚠️ /setup settings reload failed: {e}")
     if state_store.restore():
         try:
             from DATABASE.cache_db import load_firebase_cache
@@ -556,9 +574,20 @@ if __name__ == "__main__":
         print(f"⚠️ AI library check failed: {e}")
 
     from HELPERS import presence
+    setup_wizard.announce_claim_code()
+
+    def _after_connect():
+        """Things that need the connection: offer the setup to a new owner, the command hints."""
+        try:
+            setup_wizard.apply_commands(app)
+            setup_wizard.offer_on_start(app)
+        except Exception as e:
+            print(f"⚠️ Setup offer failed: {e}")
+
     if not leader.enabled():
         app.start()
         presence.online(app)
+        _after_connect()
         start_channel_guard(app)
         _start_updates_keepalive(app)
         idle()
@@ -579,6 +608,7 @@ if __name__ == "__main__":
                 _become_leader_state()
                 app.start()
                 presence.online(app, standby=leader.role() == "standby")
+                _after_connect()
                 start_channel_guard(app)
                 keepalive = _start_updates_keepalive(app)
                 print(f"✅ Running as {leader.role()} leader ({leader.INSTANCE})")

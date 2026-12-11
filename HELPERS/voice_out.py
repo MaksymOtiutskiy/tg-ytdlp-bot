@@ -100,6 +100,8 @@ def _provider() -> str:
 
 
 def enabled() -> bool:
+    if str(_cfg("AI_VOICE", "on") or "on").strip().lower() in ("0", "off", "no", "false"):
+        return False  # the owner turned voice replies off (/setup or AI_VOICE=off)
     return bool(_ffmpeg()) and (_gemini_available() or _edge_available() or _api_available())
 
 
