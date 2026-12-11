@@ -137,12 +137,96 @@ def edit_status_or_send(app, chat_id, status_msg, text, message=None):
     return safe_send_message(chat_id, text, message=message)
 
 
+# ---------------------------------------------------------------------------
+# One status message per request: everything about a link (progress, "trying another way", the error)
+# edits it instead of sending new messages, so the chat gets one silent message and the video.
+# ---------------------------------------------------------------------------
+
+_status_by_request = {}   # (chat id, id of the message with the link) -> status message id
+_preview_by_status = {}   # (chat id, status message id) -> picture shown above the status text
+_status_lock = threading.Lock()
+
+
+def track_status(chat_id, request_id, status_id):
+    if chat_id is None or request_id is None or not status_id:
+        return
+    with _status_lock:
+        _status_by_request[(chat_id, request_id)] = status_id
+        if len(_status_by_request) > 500:
+            _status_by_request.pop(next(iter(_status_by_request)))
+
+
+def tracked_status(chat_id, request_id, pop=False):
+    with _status_lock:
+        key = (chat_id, request_id)
+        return _status_by_request.pop(key, None) if pop else _status_by_request.get(key)
+
+
+def set_status_preview(chat_id, status_id, url):
+    """Show this picture (the video's cover) above the status text in every later edit."""
+    if not status_id or not url or not str(url).startswith("http"):
+        return
+    with _status_lock:
+        _preview_by_status[(chat_id, status_id)] = str(url)
+        if len(_preview_by_status) > 500:
+            _preview_by_status.pop(next(iter(_preview_by_status)))
+
+
+def status_preview_kwargs(chat_id, message_id) -> dict:
+    with _status_lock:
+        url = _preview_by_status.get((chat_id, message_id))
+    if not url:
+        return {}
+    from pyrogram.types import LinkPreviewOptions
+    return {"link_preview_options": LinkPreviewOptions(url=url, show_above_text=True, prefer_small_media=True)}
+
+
+def forget_status(chat_id, status_id):
+    with _status_lock:
+        _preview_by_status.pop((chat_id, status_id), None)
+        for key in [k for k, v in _status_by_request.items() if k[0] == chat_id and v == status_id]:
+            _status_by_request.pop(key, None)
+
+
+def say_in_status(message, text, keep=True) -> bool:
+    """Put `text` into the request's status message instead of sending a new one. keep=False: the status
+    message becomes this final text and is no longer the status. False when there is no status to edit."""
+    from HELPERS.safe_messeger import safe_edit_message_text
+    chat_id = getattr(getattr(message, "chat", None), "id", None)
+    status_id = tracked_status(chat_id, getattr(message, "id", None))
+    if not status_id or not text:
+        return False
+    with _status_lock:
+        _preview_by_status.pop((chat_id, status_id), None)  # the cover no longer fits the text
+    try:
+        ok = safe_edit_message_text(chat_id, status_id, text) is not None
+    except Exception as e:
+        logger.warning(f"[STATUS] could not edit the status: {e}")
+        ok = False
+    if not keep or not ok:
+        forget_status(chat_id, status_id)
+    return ok
+
+
+def drop_status(chat_id, request_id):
+    """The answer arrived (a video): the status message goes away (deleting does not notify anyone)."""
+    from HELPERS.safe_messeger import safe_delete_messages
+    status_id = tracked_status(chat_id, request_id, pop=True)
+    if status_id:
+        forget_status(chat_id, status_id)
+        try:
+            safe_delete_messages(chat_id=chat_id, message_ids=[status_id], revoke=True)
+        except Exception as e:
+            logger.warning(f"[STATUS] could not delete status {status_id}: {e}")
+
+
 def finish_status(chat_id, status_msg_id, success_text):
     """
     End of a download. In groups with compact status the status message is deleted
     (the video itself is the answer); otherwise it is turned into the summary as before.
     """
     from HELPERS.safe_messeger import safe_delete_messages, safe_edit_message_text
+    forget_status(chat_id, status_msg_id)
     if status_msg_id and compact_status() and is_group_chat(chat_id):
         try:
             safe_delete_messages(chat_id=chat_id, message_ids=[status_msg_id], revoke=True)

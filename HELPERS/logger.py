@@ -154,13 +154,21 @@ def send_error_to_user(message, msg, url: str = None):
                 from HELPERS import agent
                 if agent.start_failure(message, url_str, plain, user_error_text(user_id, msg, url_str, use_ai=False)):
                     from CONFIG.messages import safe_get_messages
-                    safe_send_message(user_id, safe_get_messages(user_id).AGENT_TRYING_MSG, message=message)
+                    from HELPERS.group_helpers import say_in_status
+                    trying = safe_get_messages(user_id).AGENT_TRYING_MSG
+                    if not say_in_status(message, trying):  # the download's status says it, no new message
+                        safe_send_message(user_id, trying, message=message, disable_notification=True)
                     return
             except Exception as e:
                 logger.warning(f"[AGENT] not started: {e}")
         text = user_error_text(user_id, msg, url_str)
         if text:
-            safe_send_message(user_id, text, message=message)
+            from HELPERS.group_helpers import say_in_status
+            if not say_in_status(message, text, keep=False):  # the status message becomes the answer
+                safe_send_message(user_id, text, message=message)
+        else:
+            from HELPERS.group_helpers import drop_status
+            drop_status(user_id, getattr(message, "id", None))  # nothing to say (not a video link)
         return
     # Send to user
     safe_send_message(user_id, msg, parse_mode=enums.ParseMode.HTML, message=message)

@@ -6,6 +6,7 @@
 from HELPERS.ai_buddy import after_video, remember_video
 from HELPERS.group_helpers import queued, progress_interval, compact_status, edit_status_or_send, finish_status
 from HELPERS.logger import send_to_all  # Imported at the very top to guarantee visibility
+import html
 import os
 import glob
 import threading
@@ -519,9 +520,12 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                 minutes = (wait_time % 3600) // 60
                 seconds = wait_time % 60
                 time_str = f"{hours}h {minutes}m {seconds}s"
-                proc_msg = safe_send_message(user_id, safe_get_messages(user_id).RATE_LIMIT_WITH_TIME_MSG.format(time=time_str), message=message)
+                proc_msg = safe_send_message(user_id, safe_get_messages(user_id).RATE_LIMIT_WITH_TIME_MSG.format(time=time_str), message=message,
+                                             disable_notification=user_id < 0)
         else:
-            proc_msg = safe_send_message(user_id, safe_get_messages(user_id).RATE_LIMIT_NO_TIME_MSG, message=message)
+            # in a group the status is silent: only the video (or the final answer) notifies people
+            proc_msg = safe_send_message(user_id, safe_get_messages(user_id).RATE_LIMIT_NO_TIME_MSG, message=message,
+                                         disable_notification=user_id < 0)
 
         # We are trying to replace with "Download started"
         try:
@@ -567,6 +571,10 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
             except Exception:
                 pass
         proc_msg_id = proc_msg.id
+        if compact_status():
+            # errors, "trying another way" and the AI agent edit this message instead of sending new ones
+            from HELPERS.group_helpers import track_status
+            track_status(user_id, getattr(message, "id", None), proc_msg_id)
         error_message = ""
         status_msg = None
         status_msg_id = None
@@ -612,6 +620,13 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
                             size = int((float(best_tbr) * 1000.0 / 8.0) * float(duration))
             if size and size > 0:
                 required_bytes = int(size * 1.2)  # 20% buffer
+            # the video's cover and title in the status while it downloads
+            if compact_status() and isinstance(info_probe, dict) and info_probe.get("thumbnail"):
+                from HELPERS.group_helpers import set_status_preview
+                set_status_preview(user_id, proc_msg_id, info_probe.get("thumbnail"))
+                title = str(info_probe.get("title") or "").strip().splitlines()[0][:120] if info_probe.get("title") else ""
+                status_text = safe_get_messages(user_id).PROCESSING_MSG + (f"\n<b>{html.escape(title)}</b>" if title else "")
+                safe_edit_message_text(user_id, proc_msg_id, status_text, parse_mode=enums.ParseMode.HTML)
         except Exception:
             pass
 
@@ -1030,7 +1045,8 @@ def down_and_up(app, message, url, playlist_name, video_count, video_start_with,
             nonlocal pending_youtube_error
             
             # Use original filename for first attempt
-            original_outtmpl = os.path.join(user_dir_name, "%(title)s.%(ext)s")
+            # at most 100 bytes of the title: a post with all its hashtags is longer than a file name may be
+            original_outtmpl = os.path.join(user_dir_name, "%(title).100B.%(ext)s")
             
             # First try with original filename
             # For negative indices, use the whole range at once

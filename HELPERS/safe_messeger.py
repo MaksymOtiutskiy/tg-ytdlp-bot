@@ -313,6 +313,13 @@ def safe_edit_message_text(chat_id, message_id, text, **kwargs):
                 pass
         _last_edit_ts_per_chat[chat_id] = time.time()
 
+    if "link_preview_options" not in kwargs and "disable_web_page_preview" not in kwargs:
+        try:  # the video's cover above a download status (HELPERS/group_helpers.py)
+            from HELPERS.group_helpers import status_preview_kwargs
+            kwargs.update(status_preview_kwargs(chat_id, message_id))
+        except Exception:
+            pass
+
     for attempt in range(max_retries):
         try:
             app = get_app_safe()

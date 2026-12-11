@@ -371,6 +371,13 @@ def tool_list_files(job, **_):
     return "\n".join(f"{n} ({s // 1024} KB)" for n, s in files) or "empty"
 
 
+def _count_sent(job):
+    job["sent"] += 1
+    if job["sent"] == 1:  # the file is the answer: the download's status message goes away
+        from HELPERS.group_helpers import drop_status
+        drop_status(job["message"].chat.id, job["message"].id)
+
+
 def tool_send_file(job, path="", caption="", **_):
     real = _inside(job["dir"], path)
     if not real:
@@ -398,7 +405,7 @@ def tool_send_file(job, path="", caption="", **_):
             app.send_document(message.chat.id, real, caption=caption, **kwargs)
     except Exception as e:
         return f"send failed: {e}"[:300]
-    job["sent"] += 1
+    _count_sent(job)
     return "sent"
 
 
@@ -496,7 +503,7 @@ def _send_spoken(job, path, kind):
     ok = voice_out.send_spoken(job["app"], message.chat.id, "", kind=kind, reply_to=message.id,
                                thread_id=getattr(message, "message_thread_id", None), audio_path=real)
     if ok:
-        job["sent"] += 1
+        _count_sent(job)
     return "sent" if ok else "send failed"
 
 
@@ -570,6 +577,21 @@ def _send_text(app, message, text):
         logger.warning(f"[AGENT] send text failed: {e}")
 
 
+def _say(app, message, text):
+    """The outcome in the download's status message when there is one, else a new message."""
+    if not text:
+        return
+    from HELPERS.group_helpers import say_in_status
+    if say_in_status(message, text, keep=False):
+        try:
+            from HELPERS import ai_buddy
+            ai_buddy._remember(message.chat.id, ai_buddy._persona_name() or P.YOU, text, own=True)
+        except Exception:
+            pass
+        return
+    _send_text(app, message, text)
+
+
 def _replay(job, recipe) -> bool:
     """Repeat a saved recipe without the model (download steps only)."""
     for step in recipe.get("steps", []):
@@ -628,13 +650,16 @@ def _run(job, fallback_text):
                 add_recipe(job["site"], job["problem"] or job["task"][:200], done[-1:], P.AGENT_AUTO_NOTE)
         if not job["sent"] and job["url"]:
             _site_failed[job["site"]] = time.time()
-        text = final or ("" if job["sent"] else fallback_text)
-        if text:
-            _send_text(app, message, text)
+        if job["sent"]:
+            # the file with its caption is the answer; a "here it is" text would only ping everyone again
+            if final:
+                logger.info(f"[AGENT] {chat_id} final words not sent (the file went out): {final[:150]}")
+        else:
+            _say(app, message, final or fallback_text)
     except Exception as e:
         logger.error(f"[AGENT] {chat_id} job failed: {e}")
         if fallback_text and not job["sent"]:
-            _send_text(app, message, fallback_text)
+            _say(app, message, fallback_text)
     finally:
         shutil.rmtree(job["dir"], ignore_errors=True)
         with _lock:
