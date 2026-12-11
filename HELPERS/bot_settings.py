@@ -170,9 +170,10 @@ def unset(key):
             existing[:] = list(base or [])
     else:
         setattr(Config, key, base)
-        env = os.environ.get(key)
-        if env is not None and base in (None, ""):
+        if base in (None, "") or isinstance(base, (list, dict)):
             os.environ.pop(key, None)
+        else:
+            os.environ[key] = str(base)  # back to the configured value
     _refresh(key)
 
 

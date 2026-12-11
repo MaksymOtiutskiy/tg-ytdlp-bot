@@ -196,14 +196,25 @@ def _where(chat_id) -> str:
 
 
 def _transcript(chat_id, count=None) -> str:
-    """The latest AI_CONTEXT_MESSAGES lines, numbered by their place in the whole history."""
+    """The latest AI_CONTEXT_MESSAGES lines, numbered by their place in the whole history. Lines older than
+    AI_CONTEXT_HOURS (12) are left out (the notes cover them) and a pause of 2+ hours is marked, so an old
+    conversation is not taken for the current one."""
     count = count or int(_cfg("AI_CONTEXT_MESSAGES", 20) or 20)
+    max_age = float(_cfg("AI_CONTEXT_HOURS", 12) or 12) * 3600
     with _lock:
         items = list(_hist(chat_id))
     start = max(0, len(items) - count)
-    return "\n".join(f"#{n} " + (P.YOU + " " if i.get("own") else "") + i["author"]
-                     + (P.ADMIN_MARK if i.get("admin") else "") + f": {i['text'][:300]}"
-                     for n, i in enumerate(items[start:], start + 1)) or P.QUIET
+    now, lines, previous = time.time(), [], None
+    for n, i in enumerate(items[start:], start + 1):
+        at = float(i.get("at") or 0)
+        if at and now - at > max_age:
+            continue
+        if previous and at and at - previous >= 7200:
+            lines.append(P.TIME_GAP.format(hours=int((at - previous) // 3600)))
+        previous = at or previous
+        lines.append(f"#{n} " + (P.YOU + " " if i.get("own") else "") + i["author"]
+                     + (P.ADMIN_MARK if i.get("admin") else "") + f": {i['text'][:300]}")
+    return "\n".join(lines) or P.QUIET
 
 
 def _own_recent(chat_id, count=6):
@@ -1249,6 +1260,15 @@ def _answers_bot(app, message, text) -> bool:
     return not _addressed_to_someone_else(app, message, text)
 
 
+def _replies_to_own_media(app, message) -> bool:
+    """A reply to a video/file the bot posted (a download): people discuss the video, not talk to the bot."""
+    reply = getattr(message, "reply_to_message", None)
+    sender = getattr(reply, "from_user", None) if reply else None
+    if sender is None or not (getattr(sender, "is_self", False) or sender.id == _bot_id(app)):
+        return False
+    return any(getattr(reply, kind, None) for kind in ("video", "document", "animation", "audio", "photo"))
+
+
 def _is_addressed(app, message, text) -> bool:
     bot_name = (_cfg("BOT_NAME", "") or "").lstrip("@").lower()
     if bot_name and f"@{bot_name}" in (text or "").lower():
@@ -1262,7 +1282,7 @@ def _is_addressed(app, message, text) -> bool:
     sender = getattr(reply, "from_user", None) if reply else None
     if sender is not None:
         bot_id = _bot_id(app)
-        if getattr(sender, "is_self", False) or (bot_id and sender.id == bot_id):
+        if (getattr(sender, "is_self", False) or (bot_id and sender.id == bot_id)) and not _replies_to_own_media(app, message):
             return True
     return False
 
@@ -1526,12 +1546,19 @@ def observe_group_message(app, message, text=None, source="text"):
     link_only = has_link and len(_URL_RE.sub("", text).strip()) < 4  # just a link: for the downloader
     from HELPERS.group_helpers import paused_until
     pause = paused_until(chat_id)
-    # Someone already talking with the bot keeps the dialog without naming it every time
-    addressed = _is_addressed(app, message, text) or (not link_only and (
-        (_in_dialog_with(chat_id, message) and not _addressed_to_someone_else(app, message, text))
-        or _answers_bot(app, message, text)))
-    if not addressed:  # a reply also addressed to the persona is answered below, not looked at twice
+    # Named, mentioned or a reply to its words: the bot answers for sure (and thinks first).
+    addressed = _is_addressed(app, message, text)
+    # Maybe meant for it: right after its own line, the person it is talking with, or a reply to a video it
+    # posted. It may stay silent then: people often go on talking to each other.
+    maybe = not addressed and not link_only and not _addressed_to_someone_else(app, message, text) and (
+        _in_dialog_with(chat_id, message) or _answers_bot(app, message, text) or _replies_to_own_media(app, message))
+    if not addressed and not maybe:  # a reply also addressed to the persona is answered below, not looked at twice
         _hype_reply(app, message)
+    if maybe and pause is None and _can_reply(chat_id, spontaneous=False):
+        _open_conversation(chat_id)
+        task = P.MAYBE_FOR_YOU.format(author=author, status=P.LINK_AUTO if has_link else "")
+        _executor.submit(_respond, app, message, task, True)
+        return
     if addressed:
         _open_conversation(chat_id)
         _set_dialog(chat_id, message)

@@ -570,14 +570,8 @@ def _answer_choice(app, uid, step, value):
         if value == "off":
             _store(uid, "AI_ENABLED", False)
             return _t("ai_off")
-        preset = PROVIDERS[value]
-        _store(uid, "AI_ENABLED", True)
-        _store(uid, "AI_PROVIDER", preset["provider"])
-        _store(uid, "AI_BASE_URL", preset["base"])
-        _store(uid, "AI_FALLBACK_MODEL", preset.get("fallback") or "")
-        if preset.get("model"):
-            _store(uid, "AI_MODEL", preset["model"])
-        return preset["title"]
+        # nothing is changed until the key comes: a skipped key must not leave a provider without one
+        return PROVIDERS[value]["title"]
     if step == "ai_model":
         _store(uid, "AI_MODEL", value)
         return value
@@ -600,6 +594,20 @@ def _answer_choice(app, uid, step, value):
     return None
 
 
+def _commit_provider(uid):
+    """The provider chosen in this run, stored together with its key (never without one)."""
+    chosen = _session(uid).get("temp", {}).get("provider")
+    preset = PROVIDERS.get(chosen)
+    if not preset:
+        return
+    _store(uid, "AI_ENABLED", True)
+    _store(uid, "AI_PROVIDER", preset["provider"])
+    _store(uid, "AI_BASE_URL", preset["base"])
+    _store(uid, "AI_FALLBACK_MODEL", preset.get("fallback") or "")
+    if preset.get("model"):
+        _store(uid, "AI_MODEL", preset["model"])
+
+
 def _answer_text(app, uid, step, message):
     """A message answer. Returns True when it was accepted."""
     text = (getattr(message, "text", None) or getattr(message, "caption", None) or "").strip()
@@ -611,6 +619,8 @@ def _answer_text(app, uid, step, message):
         if not re.fullmatch(r"[A-Za-z0-9_\-\.:]{16,300}", text):
             return False
         key = {"ai_key": "AI_API_KEY", "vision_key": "GEMINI_API_KEY", "deep_key": "NVIDIA_API_KEY"}[step]
+        if step == "ai_key":
+            _commit_provider(uid)
         _store(uid, key, text)
         if step == "deep_key" and not getattr(Config, "AI_DEEP_MODEL", None):
             _store(uid, "AI_DEEP_MODEL", DEEP_MODEL)
@@ -831,6 +841,15 @@ def callback(app, query):
         if _session(uid).get("step") != parts[2]:
             return
         close(_t("skip"))
+        if parts[2] == "ai_key":
+            temp = _sessions.get(uid, {}).get("temp", {})
+            if temp.get("provider") and temp.get("provider") != _provider_key():
+                # no key for the new provider: everything stays as it was
+                temp["provider"] = None
+                with _lock:
+                    session = _sessions.get(uid)
+                    if session:
+                        session["queue"] = [s for s in session["queue"] if s not in ("ai_model", "ai_test")]
         _next(app, uid)
     elif action == "next":
         close()

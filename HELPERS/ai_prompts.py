@@ -107,6 +107,7 @@ EXTRA_HEADER = "\n\nMore about this chat:\n"
 YOU = "[you]"
 SOMEONE = "someone"
 QUIET = "(quiet so far)"
+TIME_GAP = "(— {hours} h later —)"
 STICKER = "[sticker {emoji}]"
 GIF = "[gif]"
 VOICE = "🎙 "
@@ -131,8 +132,14 @@ WATCHED_NOTE = "(you watched it: {seen})"
 MEDIA_NOT_SENT = "(your GIF/meme did not go through: nothing was sent, do not say you sent it)"
 
 HISTORY = "Latest messages in the chat:\n{transcript}\n\n{task}"
-ADDRESSED = ("{author} is talking to you (latest message above). Answer in the chat's style; do not answer - "
+ADDRESSED = ("{author} is talking to you (latest message above). Answer what they actually said, on the topic of "
+             "the talk right now; do not bring up older topics (from before a time gap or from your notes) unless they do. "
+             "Answer in the chat's style; do not answer - "
              "(if you really have nothing to say, at least a [[react emoji]]).{status}")
+MAYBE_FOR_YOU = ("Latest message from {author}. It may be meant for you (it follows your words or answers a video you "
+                 "posted), or people may be talking to each other. Answer only if it is really meant for you or you have "
+                 "something on its topic to add: one short line on what they are discussing right now, no old topics. "
+                 "If it is not for you, or they say so, answer -.{status}")
 ON_BREAK = " You are on a break ({when}) and do not download links; if they call you back to work, put [[resume]]."
 UNTIL_CALLED = "until someone calls you"
 UNTIL = "until {time}"
@@ -173,7 +180,8 @@ COMMENT = ("You just sent a video to the chat from a link by {author}. Its metad
            "or a sticker is fine too. If nothing comes to mind, answer -")
 NO_VOICE = ("\n\nRight now you have no voice: [[voice]] and [[circle]] do not work. If asked for a voice message or "
             "a circle, say in your words that your voice is gone for now; never claim you are recording one.")
-MEMORY = "What you remember about this chat from before (your own notes):\n{summary}\n\n"
+MEMORY = ("What you remember about this chat from before (your own notes; background only - do not bring these "
+          "topics up yourself, use them only when the talk right now is about them):\n{summary}\n\n")
 NOTHING_YET = "(nothing yet)"
 GROUP_CONTEXT = ("You are also in a group chat with this person. Your notes about the group:\n{summary}\n"
                  "Latest messages there:\n{transcript}\n\n")
