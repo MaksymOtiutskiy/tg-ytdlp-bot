@@ -1670,7 +1670,14 @@ def observe_group_message(app, message, text=None, source="text"):
                 status += P.SITES_SKIPPED.format(sites=", ".join(skipped))
             task = P.ADDRESSED.format(author=author, status=status)
             watch = _link_to_watch(chat_id, message, link)
-            if watch:
+            if link and not watch and status == P.LINK_AUTO and _link_watch_on():
+                # this bot downloads it anyway: answer once the file is here, looking at that file
+                with _lock:
+                    _asked_about_download[(chat_id, message.id)] = (task, link.group(0), time.time())
+                logger.info(f"[AI] {chat_id} asked about a link it downloads: answering after the download")
+                threading.Timer(float(_cfg("AI_ASKED_DOWNLOAD_WAIT", 600) or 600), _asked_download_late,
+                                (app, message)).start()
+            elif watch:
                 _watch_executor.submit(_watch_and_respond, app, message, task, watch)
             else:
                 _executor.submit(_respond, app, message, task, True, False, True, True)
@@ -1943,6 +1950,19 @@ def _compact_metadata(info: dict) -> dict:
     return meta
 
 
+_asked_about_download = {}  # (chat id, message id) -> (task, url, when): answer after this bot's download
+
+
+def _asked_download_late(app, message):
+    """The download never reported back (it was answered from the cache before the question was noted,
+    or it hangs): look at the video the other way rather than leave the question unanswered."""
+    with _lock:
+        asked = _asked_about_download.pop((message.chat.id, message.id), None)
+    if asked:
+        logger.info(f"[AI] {message.chat.id} no download report for {message.id}: watching the link instead")
+        _watch_executor.submit(_watch_and_respond, app, message, asked[0], asked[1])
+
+
 def remember_video(message, info_dict):
     """Store metadata of a video being sent in reply to `message` (called from the downloader)."""
     try:
@@ -1952,7 +1972,9 @@ def remember_video(message, info_dict):
         meta = _compact_metadata(info_dict)
         # decide now whether to comment: the file is still on disk, so cut frames and the first seconds of sound
         probability = float(_tune(chat_id, "comment", _cfg("AI_COMMENT_PROBABILITY", 0.3)) or 0)
-        if random.random() < probability and _can_reply(chat_id, spontaneous=True):
+        with _lock:
+            asked = (chat_id, message.id) in _asked_about_download
+        if asked or (random.random() < probability and _can_reply(chat_id, spontaneous=True)):
             meta["_comment"] = True
             path = _downloaded_path(info_dict)
             if path:
@@ -1978,6 +2000,28 @@ def _downloaded_path(info_dict):
     hints = [info_dict.get("_filename"), info_dict.get("filepath")]
     hints += [d.get("filepath") or d.get("_filename") for d in info_dict.get("requested_downloads") or []]
     return next((h for h in hints if h and os.path.isfile(h)), None)
+
+
+def _answer_about_download(app, message, asked, meta):
+    """The answer to "what do you think of this" about a video this bot just downloaded: from a contact
+    sheet of frames and the sound of that file, no second download."""
+    import shutil
+    from HELPERS import ai_vision
+    task, url, _ = asked
+    meta = dict(meta)
+    samples, folder = meta.pop("_samples", None), meta.pop("_folder", None)
+    meta = {k: v for k, v in meta.items() if not k.startswith("_")}
+    try:
+        with typing(app, message.chat.id, getattr(message, "message_thread_id", None)):
+            meta.update(ai_vision.analyze_samples(samples, meta.get("title") or ""))
+        if meta.get("frames") or meta.get("speech"):
+            _note_watched(message.chat.id, message.id, meta)
+            _link_store(_link_key(url), dict(meta, _watched=True))
+        _respond(app, message, task + P.LINK_WATCHED.format(meta=json.dumps(meta, ensure_ascii=False)[:2500]),
+                 True, False, True, True)
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _comment_job(app, message, meta):
@@ -2014,7 +2058,16 @@ def after_video(func):
                             shutil.rmtree(meta["_folder"], ignore_errors=True)
                         state["metas"].append({k: v for k, v in meta.items() if not k.startswith("_")})
                         meta = None
-                if meta and meta.get("_comment") and _chat_on(chat_id):
+                    asked = _asked_about_download.pop((chat_id, message.id), None)
+                if asked:  # someone asked about this video: the answer, from the file just sent
+                    if meta and meta.get("_folder") and meta.get("_samples"):
+                        _watch_executor.submit(_answer_about_download, app, message, asked, meta)
+                    else:  # not downloaded here (cached, failed): look at it the other way
+                        if meta and meta.get("_folder"):
+                            import shutil
+                            shutil.rmtree(meta["_folder"], ignore_errors=True)
+                        _watch_executor.submit(_watch_and_respond, app, message, asked[0], asked[1])
+                elif meta and meta.get("_comment") and _chat_on(chat_id):
                     _watch_executor.submit(_comment_job, app, message, meta)
                 elif meta and meta.get("_folder"):
                     import shutil
@@ -2250,11 +2303,13 @@ def _watch(url) -> dict:
 
 def _link_to_watch(chat_id, message, link):
     """A video link worth looking at before answering someone who talks to the persona: one in their
-    message (asked about it, it watches first, even when the download goes on beside), or one in the
-    message they reply to."""
+    message that this bot does not download itself (one it downloads is looked at in the downloaded
+    file, see _asked_about_download), or one in the message they reply to."""
     if not _link_watch_on():
         return None
-    if link:
+    from HELPERS import chat_settings
+    from HELPERS.group_helpers import links_enabled
+    if link and (chat_settings.site_skipped(chat_id, link.group(0)) or not links_enabled(chat_id)):
         return link.group(0)
     replied = getattr(message, "reply_to_message", None)
     if replied is not None and not getattr(getattr(replied, "from_user", None), "is_self", False):
