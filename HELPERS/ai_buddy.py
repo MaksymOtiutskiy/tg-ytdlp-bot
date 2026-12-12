@@ -533,10 +533,55 @@ def _reaction_emoji(emoji: str) -> str:
     return e if e in _REACTIONS else "👍"
 
 
+_EMOJI_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\u2764]\ufe0f?")
+_recent_emoji = {}  # chat id -> the bot's latest emoji (reactions and in its lines)
+
+
+def _used_emoji(chat_id, emoji):
+    with _lock:
+        recent = _recent_emoji.setdefault(chat_id, deque(maxlen=8))
+        for e in emoji:
+            recent.append(e.replace("\ufe0f", ""))
+
+
+def _recent(chat_id, count=4) -> list:
+    with _lock:
+        known = chat_id in _recent_emoji
+    if not known:  # after a restart: what its own latest lines had
+        own = [i.get("text", "") for i in list(_hist(chat_id)) if i.get("own")][-6:]
+        _used_emoji(chat_id, [e for line in own for e in _EMOJI_RE.findall(line)])
+    with _lock:
+        return list(_recent_emoji.get(chat_id, ()))[-count:]
+
+
+def _less_emoji(chat_id, text, actions, must=False):
+    """No emoji the bot just used: dropped from the text, another reaction (or none)."""
+    recent = set(_recent(chat_id))
+    if text:
+        seen = set()
+        def keep(m):
+            e = m.group(0).replace("\ufe0f", "")
+            if e in recent or e in seen:  # one used just now, or the same one twice in this line
+                return ""
+            seen.add(e)
+            return m.group(0)
+        text = re.sub(r"[ \t]{2,}", " ", _EMOJI_RE.sub(keep, text)).strip()
+    kept = []
+    for name, arg in actions:
+        if name == "react" and _reaction_emoji(arg or "") in recent:
+            if must and not text and not any(a[0] != "react" for a in actions):
+                fresh = [e for e in ("👀", "🗿", "🤔", "🫡", "👍") if e not in recent]
+                kept.append((name, fresh[0] if fresh else "👀"))
+            continue
+        kept.append((name, arg))
+    return text, kept
+
+
 def _react(app, chat_id, message_id, emoji):
     if not message_id or not emoji:
         return
     emoji = _reaction_emoji(emoji)
+    _used_emoji(chat_id, [emoji])
     for choice in (emoji, "👍") if emoji != "👍" else (emoji,):
         try:
             app.send_reaction(chat_id, message_id=message_id, emoji=choice)
@@ -724,7 +769,10 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
             return True
     with typing(app, chat_id, thread_id) if not markers_only else _nullcontext():
         with ai_client.deep() if must else _nullcontext():  # talked to directly: worth thinking first
-            text, actions = _think(chat_id, task, context, lore_from)
+            recent = _recent(chat_id)
+            text, actions = _think(chat_id, task + (P.RECENT_EMOJI.format(emoji=" ".join(recent)) if recent else ""),
+                                   context, lore_from)
+            text, actions = _less_emoji(chat_id, text, actions, must)
         if not text_allowed:
             text = ""
         _typing_pause(text, quiet=markers_only)
@@ -794,6 +842,7 @@ def _respond(app, message, task, reply=True, markers_only=False, text_allowed=Tr
     if text and not markers_only:
         _open_conversation(chat_id)
         _send_text(app, chat_id, text, reply_to=message.id if reply else None, thread_id=thread_id, quote=quote)
+        _used_emoji(chat_id, _EMOJI_RE.findall(text))
     late_failed = _run_actions(app, message, actions)
     went_out += len(actions) - len(late_failed)
     if any(f in ("gif", "meme", "sticker") for f in late_failed) and not promised:
