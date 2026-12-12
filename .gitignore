@@ -138,3 +138,6 @@ CONFIG/google_service_account.json
 logs/
 # AI agent: sandbox runtime, job folders, local recipes
 agent/
+
+# Private notes for the coding assistant
+CLAUDE.local.md
