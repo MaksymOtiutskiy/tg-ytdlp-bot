@@ -2102,7 +2102,10 @@ def _link_metadata(url: str, folder: str = None) -> dict:
             from HELPERS import ai_vision
             max_mb = int(getattr(Config, "AI_VIDEO_MAX_MB", 100) or 100)
             opts.update({"skip_download": False, "extract_flat": False,
-                         "noprogress": True, "format": "worst[ext=mp4][vcodec!=none][acodec!=none]/worst[vcodec!=none]/worst",
+                         "noprogress": True, # a small copy with sound; YouTube often has no joined small file, then a low video + audio merged
+                         "format": "worst[ext=mp4][vcodec!=none][acodec!=none]/b[height<=480]/"
+                                   "bv*[height<=480]+ba/bv*+ba/b/worst",
+                         "merge_output_format": "mp4",
                          "max_filesize": max_mb * 1024 * 1024, "outtmpl": os.path.join(folder, "v.%(ext)s"),
                          "match_filter": yt_dlp.utils.match_filter_func("duration <? 1800")})
             if ai_vision._ffmpeg():
@@ -2135,6 +2138,8 @@ def _link_metadata(url: str, folder: str = None) -> dict:
         return meta
     except Exception as e:
         logger.info(f"[AI] no metadata for {url[:80]}: {str(e).splitlines()[0][:150]}")
+        if folder:  # could not watch it: at least what is known about it (title, description)
+            return _link_metadata(url)
         return {}
     finally:
         if cookie_copy:
@@ -2245,12 +2250,11 @@ def _watch(url) -> dict:
 
 def _link_to_watch(chat_id, message, link):
     """A video link worth looking at before answering someone who talks to the persona: one in their
-    message that this bot does not download itself, or one in the message they reply to."""
+    message (asked about it, it watches first, even when the download goes on beside), or one in the
+    message they reply to."""
     if not _link_watch_on():
         return None
-    from HELPERS import chat_settings
-    from HELPERS.group_helpers import links_enabled
-    if link and (chat_settings.site_skipped(chat_id, link.group(0)) or not links_enabled(chat_id)):
+    if link:
         return link.group(0)
     replied = getattr(message, "reply_to_message", None)
     if replied is not None and not getattr(getattr(replied, "from_user", None), "is_self", False):

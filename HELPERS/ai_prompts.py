@@ -125,7 +125,8 @@ LINK_COMMENT = ("{author} posted a link from {site}. You do not download from th
                 "If the video or the chat around it gives you something to say, drop one short line in the chat's "
                 "style or just a [[react emoji]]; otherwise answer -")
 LINK_NO_META = "nothing (the site does not tell), judge from the chat and the link itself"
-LINK_WATCHED = " You looked at the linked video; what is known about it: {meta}"
+LINK_WATCHED = (" You watched the linked video (frames and speech below). Answer about what is actually in it: "
+                "what happens, your take on it, specific details; never guess what it might be. What you saw: {meta}")
 LINK_SEEN = ("{author} posted a video from {site} and you just watched it (the frames and speech below, it opened fine: "
              "no access or cookie problem). You do not download from that site here; do not mention downloading. "
              "What you saw: {meta}\n"
